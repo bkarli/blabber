@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useAppStore } from '@/stores/app';
 import { useRouter } from 'vue-router';
 
@@ -14,8 +15,44 @@ const store = useAppStore();
 const router = useRouter();
 
 const roomName = ref('');
+const isPrivate = ref(false);
+const selectedMemberIds = ref<string[]>([]);
+const memberSearch = ref('');
 const creating = ref(false);
 const error = ref<string | null>(null);
+
+// get everyone except relay and yourself
+const members = computed(() => {
+  const me = store.myAuthorIdFor(props.spaceId);
+  return store
+    .membersFor(props.spaceId)
+    .filter((m) => !m.is_relay && m.author_id !== me);
+});
+
+const filteredMembers = computed(() => {
+  const q = memberSearch.value.trim().toLowerCase();
+  return q
+    ? members.value.filter((m) => m.display_name.toLowerCase().includes(q))
+    : members.value;
+});
+
+watch(open, (isOpen) => {
+  if (isOpen) store.loadMembers(props.spaceId).catch((e) => console.error(e));
+});
+
+watch(isPrivate, (checked) => {
+  if (!checked) {
+    selectedMemberIds.value = [];
+    memberSearch.value = '';
+  }
+});
+
+function reset() {
+  roomName.value = '';
+  isPrivate.value = false;
+  selectedMemberIds.value = [];
+  memberSearch.value = '';
+}
 
 async function handleCreate() {
   error.value = null;
@@ -23,10 +60,17 @@ async function handleCreate() {
     error.value = 'Room name is required.';
     return;
   }
+  if (isPrivate.value && selectedMemberIds.value.length === 0) {
+    error.value = 'Select at least one person.';
+    return;
+  }
   creating.value = true;
   try {
-    const room = await store.createRoom(props.spaceId, roomName.value.trim());
-    roomName.value = '';
+    const room = await store.createRoom(props.spaceId, roomName.value.trim(), {
+      isPrivate: isPrivate.value,
+      memberIds: isPrivate.value ? selectedMemberIds.value : [],
+    });
+    reset();
     open.value = false;
     router.push({ name: 'room', params: { spaceId: props.spaceId, roomId: room.id } });
   } catch (e) {
@@ -54,6 +98,43 @@ async function handleCreate() {
             @keyup.enter="handleCreate"
           />
         </div>
+
+        <div class="flex items-center gap-2">
+          <Checkbox id="room-private" v-model="isPrivate" />
+          <Label for="room-private" class="cursor-pointer">Private room</Label>
+        </div>
+
+        <div v-if="isPrivate" class="space-y-2">
+          <div class="flex items-center justify-between">
+            <Label>Who can access?</Label>
+            <span class="text-xs text-muted-foreground">
+              {{ selectedMemberIds.length }} selected
+            </span>
+          </div>
+          <Input v-model="memberSearch" placeholder="Search people..." />
+          <div class="max-h-48 overflow-y-auto rounded-md border p-1">
+            <label
+              v-for="m in filteredMembers"
+              :key="m.author_id"
+              class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-accent"
+            >
+              <input
+                v-model="selectedMemberIds"
+                type="checkbox"
+                :value="m.author_id"
+                class="h-4 w-4 accent-primary"
+              />
+              {{ m.display_name }}
+            </label>
+            <p
+              v-if="filteredMembers.length === 0"
+              class="px-2 py-1.5 text-sm text-muted-foreground"
+            >
+              No people found.
+            </p>
+          </div>
+        </div>
+
         <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
         <Button class="w-full" :disabled="creating" @click="handleCreate">
           {{ creating ? 'Creating...' : 'Create Room' }}
