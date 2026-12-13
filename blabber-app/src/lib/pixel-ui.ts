@@ -166,6 +166,10 @@ function spriteFor(name: FrameName, state: PxState): string | undefined {
   return sprites[def.sprite ?? name]?.[def.states?.[state] ?? state];
 }
 
+export function isPressable(name: FrameName): boolean {
+  return ((FRAMES[name] as FrameDef).shift?.clicked ?? 0) > 0;
+}
+
 export function frameAttrs(name: FrameName): Record<string, string | undefined> {
   return {
     'data-px-fit': (FRAMES[name] as FrameDef).slice === undefined ? '' : undefined,

@@ -10,7 +10,6 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Plus } from 'lucide-vue-next';
 import { useAppStore } from '@/stores/app';
 import CreateOrJoinSpaceDialog from '@/components/space/CreateOrJoinSpaceDialog.vue';
-import {useSoundEffectsStore} from "@/stores/soundEffects.ts";
 
 const router = useRouter();
 const route = useRoute();
@@ -28,7 +27,6 @@ const { width: renderedWidth } = useElementSize(root, undefined, { box: 'border-
 const showNames = computed(() => renderedWidth.value >= props.minWidth + 64);
 
 function openSpace(spaceId: string) {
-  useSoundEffectsStore().play('click')
   router.push({ name: 'space', params: { spaceId } });
 }
 </script>

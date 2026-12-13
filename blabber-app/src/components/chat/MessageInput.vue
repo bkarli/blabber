@@ -67,7 +67,7 @@ async function pickFile() {
       :disabled="sending"
       @keyup.enter="send"
     />
-    <PxButton frame="sendbutton" class="text-chat disabled:text-chat" :disabled="sending || !content.trim()" @click="send">
+    <PxButton frame="sendbutton" :sound="false" class="text-chat disabled:text-chat" :disabled="sending || !content.trim()" @click="send">
       <Send />
     </PxButton>
   </div>

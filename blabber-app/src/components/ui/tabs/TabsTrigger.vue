@@ -5,12 +5,15 @@ import { reactiveOmit } from "@vueuse/core"
 import { TabsTrigger, useForwardProps } from "reka-ui"
 import { cn } from "@/lib/utils"
 import { frameAttrs, frameStyle } from "@/lib/pixel-ui"
+import { usePressSound } from "@/lib/pressSound"
 
 const props = defineProps<TabsTriggerProps & { class?: HTMLAttributes["class"] }>()
 
 const delegatedProps = reactiveOmit(props, "class")
 
 const forwardedProps = useForwardProps(delegatedProps)
+
+const onPress = usePressSound('tab')
 </script>
 
 <template>
@@ -22,6 +25,8 @@ const forwardedProps = useForwardProps(delegatedProps)
       props.class,
     )"
     v-bind="{ ...forwardedProps, ...frameAttrs('tab') }"
+    @pointerdown="onPress"
+    @keydown.enter.space="onPress"
   >
     <slot />
   </TabsTrigger>
