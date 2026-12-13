@@ -102,7 +102,7 @@ watch(
 </script>
 
 <template>
-  <div v-bind="frameAttrs('segment')" :style="frameStyle('segment')" class="px-frame flex h-full w-60 flex-col">
+  <div v-bind="frameAttrs('segment')" :style="frameStyle('segment')" class="px-frame flex h-full w-60 min-w-40 flex-col">
     <div class="flex h-12 shrink-0 items-center justify-between px-line-b px-4">
       <span class="truncate font-semibold text-title-space">{{ space?.name ?? 'Space' }}</span>
       <div class="flex items-center gap-1">

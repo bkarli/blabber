@@ -74,9 +74,18 @@ export const FRAMES = {
   ghostrow: { sprite: 'ghostbutton', states: { clicked: 'hovered' }, slice: [3, 3, 3, 3], padding: [0, 4, 0, 4], minHeight: 16 },
   spacebutton: {
     sprite: 'button',
+    states: { selected: 'clicked' },
     slice: [10, 9, 10, 6],
     padding: [1, 0, 5, 0],
     size: [20, 20],
+    shift: { hovered: 1, clicked: 3 },
+  },
+  spacebuttonwide: {
+    sprite: 'button',
+    states: { selected: 'clicked' },
+    slice: [10, 9, 10, 6],
+    padding: [1, 5, 5, 5],
+    height: 20,
     shift: { hovered: 1, clicked: 3 },
   },
 } satisfies Record<string, FrameDef>;

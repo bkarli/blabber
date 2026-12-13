@@ -58,7 +58,7 @@ function statusTitle(member: Member) {
 </script>
 
 <template>
-  <div v-bind="frameAttrs('segment')" :style="frameStyle('segment')" class="px-frame flex h-full w-60 flex-col">
+  <div v-bind="frameAttrs('segment')" :style="frameStyle('segment')" class="px-frame flex h-full w-60 shrink-0 flex-col">
     <div class="flex h-12 shrink-0 items-center px-line-b px-4">
       <span class="text-xs font-semibold tracking-wide uppercase text-title">
         {{ humanCount }} Members<template v-if="relayCount"> · {{ relayCount }} Relay{{ relayCount > 1 ? 's' : '' }}</template>

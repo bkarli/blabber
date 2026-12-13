@@ -11,6 +11,8 @@ import MessageInput from '@/components/chat/MessageInput.vue';
 import { MessageSquare } from 'lucide-vue-next';
 import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
 import { useAppStore } from '@/stores/app';
+import { artPxSize, useResizableWidth } from '@/lib/resizable';
+import { SPACE_SIDEBAR_WIDTH } from '@/lib/pixel-ui';
 
 const route = useRoute();
 const store = useAppStore();
@@ -19,22 +21,44 @@ const roomId = computed(() => route.params.roomId as string | undefined);
 
 const membersOpen = ref(true);
 
+const spaceListMin = SPACE_SIDEBAR_WIDTH * artPxSize();
+const spaceList = useResizableWidth('space-list', spaceListMin, spaceListMin, 320, 1);
+const sidebar = useResizableWidth('room-sidebar', 240, 160, 420, 1);
+
 watch(roomId, (id) => store.setActiveRoom(id ?? null), { immediate: true });
 </script>
 
 <template>
-  <div class="flex h-full w-full gap-[calc(var(--px)*2)] overflow-hidden bg-chat p-[calc(var(--px)*2)] text-foreground">
-    <SpaceSidebar />
-    <RoomSidebar v-if="spaceId" :space-id="spaceId" :active-room-id="roomId" />
-    <div v-else v-bind="frameAttrs('segment')" :style="frameStyle('segment')" class="px-frame flex h-full w-60 flex-col">
+  <div class="flex h-full w-full overflow-hidden bg-chat p-[calc(var(--px)*2)] text-foreground">
+    <SpaceSidebar :width="spaceList.width.value" :min-width="spaceListMin" />
+    <div
+      class="w-[calc(var(--px)*2)] shrink-0 cursor-col-resize touch-none"
+      title="Drag to resize, double-click to reset"
+      @pointerdown="spaceList.startResize"
+      @dblclick="spaceList.resetWidth"
+    />
+    <RoomSidebar v-if="spaceId" :space-id="spaceId" :active-room-id="roomId" :style="{ width: `${sidebar.width.value}px` }" />
+    <div
+      v-else
+      v-bind="frameAttrs('segment')"
+      :style="[frameStyle('segment'), { width: `${sidebar.width.value}px` }]"
+      class="px-frame flex h-full min-w-40 flex-col"
+    >
       <div class="flex-1" />
       <UserProfileBar />
     </div>
 
+    <div
+      class="w-[calc(var(--px)*2)] shrink-0 cursor-col-resize touch-none"
+      title="Drag to resize, double-click to reset"
+      @pointerdown="sidebar.startResize"
+      @dblclick="sidebar.resetWidth"
+    />
+
     <main
       v-bind="frameAttrs(roomId ? 'segment' : 'chatsegment')"
       :style="frameStyle(roomId ? 'segment' : 'chatsegment')"
-      class="px-frame flex min-h-0 flex-1 flex-col"
+      class="px-frame flex min-h-0 min-w-60 flex-1 flex-col"
     >
       <template v-if="spaceId && roomId">
         <ChatHeader :space-id="spaceId" :room-id="roomId" @toggle-members="membersOpen = !membersOpen" />
@@ -61,6 +85,9 @@ watch(roomId, (id) => store.setActiveRoom(id ?? null), { immediate: true });
       </template>
     </main>
 
-    <MemberList v-if="spaceId && membersOpen" :space-id="spaceId" />
+    <template v-if="spaceId && membersOpen">
+      <div class="w-[calc(var(--px)*2)] shrink-0" />
+      <MemberList :space-id="spaceId" />
+    </template>
   </div>
 </template>
