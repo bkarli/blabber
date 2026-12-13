@@ -161,6 +161,8 @@
 /* one art px (= one sprite pixel) in css px; the single knob for the pixel-art scale */
 :root {
   --px: 2px;
+  /* size of a standard icon in art px (buttons, list rows, headers) the single knob for icon size */
+  --icon: calc(var(--px) * 9);
   /* height of the app-drawn title bar (TitleBar.vue); overlays that cover the window start below it */
   --titlebar-h: calc(var(--px) * 16);
 }

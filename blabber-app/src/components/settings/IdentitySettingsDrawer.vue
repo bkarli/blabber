@@ -153,7 +153,7 @@ async function handleLogout(){
 
           <div class="space-y-2">
             <Label class="flex items-center gap-2">
-              <Mic class="h-4 w-4" /> Input device
+              <Mic class="size-(--icon)" /> Input device
             </Label>
             <Select v-model="selectedInput">
               <SelectTrigger>
@@ -174,7 +174,7 @@ async function handleLogout(){
 
           <div class="space-y-2">
             <Label class="flex items-center gap-2">
-              <Volume2 class="h-4 w-4" /> Output device
+              <Volume2 class="size-(--icon)" /> Output device
             </Label>
             <div class="flex gap-2">
               <Select v-model="selectedOutput">
@@ -211,7 +211,7 @@ async function handleLogout(){
         <Collapsible v-model:open="soundEffectsOpen">
           <CollapsibleTrigger class="flex w-full items-center justify-between text-sm font-semibold text-title-sound">
             Sound Effects
-            <ChevronDown class="h-4 w-4 transition-transform" :class="{ 'rotate-180': soundEffectsOpen }" />
+            <ChevronDown class="size-(--icon) transition-transform" :class="{ 'rotate-180': soundEffectsOpen }" />
           </CollapsibleTrigger>
           <CollapsibleContent class="space-y-3 pt-3">
             <div

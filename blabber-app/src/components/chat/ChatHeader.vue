@@ -17,7 +17,7 @@ const room = computed(() =>
 <template>
   <div class="flex h-12 shrink-0 items-center justify-between px-line-b px-4">
     <div class="flex items-center gap-2 min-w-0">
-      <Hash class="h-4 w-4 shrink-0 text-muted-foreground" />
+      <Hash class="size-(--icon) shrink-0 text-muted-foreground" />
       <span class="truncate font-semibold text-title-name">{{ room?.name ?? 'Room' }}</span>
     </div>
     <PxButton

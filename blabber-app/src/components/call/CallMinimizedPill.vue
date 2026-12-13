@@ -53,7 +53,7 @@ async function toggleMute() {
       class="flex cursor-grab items-center gap-3 active:cursor-grabbing"
       title="Drag to move"
     >
-      <GripVertical class="h-4 w-4 shrink-0 text-muted-foreground/60" />
+      <GripVertical class="size-(--icon) shrink-0 text-muted-foreground/60" />
 
       <div class="flex -space-x-4">
         <Avatar

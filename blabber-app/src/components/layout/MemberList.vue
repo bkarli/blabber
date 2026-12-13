@@ -91,7 +91,7 @@ function statusTitle(member: Member) {
             class="px-frame relative flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground"
             title="Blind relay - can seed this space's data but never decrypt it"
           >
-            <Server class="h-4 w-4" />
+            <Server class="size-(--icon)" />
             <span
               class="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-sidebar"
               :class="statusColor(member)"
