@@ -45,6 +45,12 @@ export const SOUND_EFFECTS: SoundEffectDef[] = [
     file: 'unmute',
     defaultEnabled: true,
   },
+  {
+    id: 'click',
+    label: 'play button sound',
+    file: 'Click',
+    defaultEnabled: true,
+  },
 ];
 
 export type SoundEffectId = (typeof SOUND_EFFECTS)[number]['id'];
