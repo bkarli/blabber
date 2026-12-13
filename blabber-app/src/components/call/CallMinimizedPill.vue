@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { initials } from '@/lib/utils';
+import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
 import { ref } from 'vue';
 import { useDraggable } from '@vueuse/core';
-import { Button } from '@/components/ui/button';
+import PxButton from '@/components/pixel/PxButton.vue';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { PhoneOff, Mic, MicOff, GripVertical, Maximize2 } from 'lucide-vue-next';
 import { useAppStore } from '@/stores/app';
@@ -37,19 +39,14 @@ async function toggleMute() {
   }
 }
 
-function initials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '??';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[1][0]).toUpperCase();
-}
 </script>
 
 <template>
   <div
     ref="pillEl"
-    class="fixed z-50 flex select-none items-center gap-4 rounded-2xl border border-border bg-card px-6 py-4 shadow-xl"
-    :style="style"
+    v-bind="frameAttrs('panel')"
+    class="px-frame fixed z-50 flex select-none items-center gap-4 px-6 py-4"
+    :style="[frameStyle('panel'), style]"
   >
     <div
       ref="dragHandleEl"
@@ -78,33 +75,29 @@ function initials(name: string) {
     </div>
 
     <div class="flex items-center gap-2">
-      <Button
-        variant="ghost"
-        size="icon"
-        class="h-11 w-11 rounded-full text-muted-foreground"
+      <PxButton
+        frame="ghostbutton"
+        class="text-muted-foreground"
         title="Expand"
         @click.stop="store.expandCall()"
       >
-        <Maximize2 class="h-5 w-5" />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        class="h-11 w-11 rounded-full"
+        <Maximize2 />
+      </PxButton>
+      <PxButton
+        frame="ghostbutton"
         :class="store.isMuted ? 'text-destructive' : 'text-muted-foreground'"
         @click.stop="toggleMute"
       >
-        <MicOff v-if="store.isMuted" class="h-5 w-5" />
-        <Mic v-else class="h-5 w-5" />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        class="h-11 w-11 rounded-full text-destructive hover:bg-destructive/10"
+        <MicOff v-if="store.isMuted" />
+        <Mic v-else />
+      </PxButton>
+      <PxButton
+        frame="ghostbutton"
+        class="text-destructive"
         @click.stop="hangUp"
       >
-        <PhoneOff class="h-5 w-5" />
-      </Button>
+        <PhoneOff />
+      </PxButton>
     </div>
   </div>
 </template>

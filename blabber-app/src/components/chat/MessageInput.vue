@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Input } from '@/components/ui/input';
-import { Button } from '@/components/ui/button';
+import PxTextField from '@/components/pixel/PxTextField.vue';
+import PxButton from '@/components/pixel/PxButton.vue';
 import { Send, Image as ImageIcon, Paperclip } from 'lucide-vue-next';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useAppStore } from '@/stores/app';
@@ -42,7 +42,7 @@ async function pickImage() {
 }
 
 async function pickFile() {
-  const selected = await open({ multiple: false }); // no filter — any file type
+  const selected = await open({ multiple: false });
   if (!selected) return;
 
   try {
@@ -54,21 +54,21 @@ async function pickFile() {
 </script>
 
 <template>
-  <div class="flex h-16 gap-2 border-t border-border p-3">
-    <Button variant="ghost" size="icon" :disabled="sending" @click="pickImage">
-      <ImageIcon class="h-4 w-4" />
-    </Button>
-    <Button variant="ghost" size="icon" :disabled="sending" @click="pickFile">
-      <Paperclip class="h-4 w-4" />
-    </Button>
-    <Input
+  <div class="flex h-16 gap-2 px-line-t p-3">
+    <PxButton frame="ghostbutton" class="self-center" :disabled="sending" @click="pickImage">
+      <ImageIcon />
+    </PxButton>
+    <PxButton frame="ghostbutton" class="self-center" :disabled="sending" @click="pickFile">
+      <Paperclip />
+    </PxButton>
+    <PxTextField
       v-model="content"
       placeholder="Message..."
       :disabled="sending"
       @keyup.enter="send"
     />
-    <Button size="icon" :disabled="sending || !content.trim()" @click="send">
-      <Send class="h-4 w-4" />
-    </Button>
+    <PxButton frame="sendbutton" class="text-chat disabled:text-chat" :disabled="sending || !content.trim()" @click="send">
+      <Send />
+    </PxButton>
   </div>
 </template>

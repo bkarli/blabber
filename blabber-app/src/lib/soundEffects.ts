@@ -1,8 +1,5 @@
-// Central catalog of toggleable sound effects. To add a new one:
-//   1. Drop `<file>.mp3` into blabber-app/src-tauri/assets/sounds/
-//   2. Add an entry below
-//   3. Call `useSoundEffectsStore().play('<id>')` at the trigger site
-// Everything else picks it up automatically.
+// toggleable sound effects. a new one needs `<file>.mp3` in src-tauri/assets/sounds/, an entry here and a
+// `useSoundEffectsStore().play('<id>')` call where it should play.
 export interface SoundEffectDef {
   id: string;
   label: string;

@@ -10,7 +10,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
-import { Button } from '@/components/ui/button';
+import PxButton from '@/components/pixel/PxButton.vue';
 import { Switch } from '@/components/ui/switch';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Mic, Volume2, Trash2, PlayCircle, ChevronDown } from 'lucide-vue-next';
@@ -143,13 +143,13 @@ async function handleLogout(){
   <Sheet v-model:open="open">
     <SheetContent side="right" class="flex w-full flex-col sm:max-w-md">
       <SheetHeader>
-        <SheetTitle>Identity Settings</SheetTitle>
+        <SheetTitle>Identity settings</SheetTitle>
         <SheetDescription>Manage your audio devices and identity.</SheetDescription>
       </SheetHeader>
 
       <div class="flex-1 space-y-6 overflow-y-auto px-4 py-2">
         <div class="space-y-4">
-          <h3 class="text-sm font-semibold text-muted-foreground">Audio</h3>
+          <h3 class="text-sm font-semibold text-title-audio">Audio</h3>
 
           <div class="space-y-2">
             <Label class="flex items-center gap-2">
@@ -192,9 +192,9 @@ async function handleLogout(){
                   </SelectItem>
                 </SelectContent>
               </Select>
-              <Button variant="outline" size="icon" :disabled="testingSound" @click="testSound">
-                <PlayCircle class="h-4 w-4" />
-              </Button>
+              <PxButton frame="ghostbutton" class="self-center" :disabled="testingSound" title="Test sound" @click="testSound">
+                <PlayCircle />
+              </PxButton>
             </div>
           </div>
 
@@ -209,7 +209,7 @@ async function handleLogout(){
         <Separator />
 
         <Collapsible v-model:open="soundEffectsOpen">
-          <CollapsibleTrigger class="flex w-full items-center justify-between text-sm font-semibold text-muted-foreground">
+          <CollapsibleTrigger class="flex w-full items-center justify-between text-sm font-semibold text-title-sound">
             Sound Effects
             <ChevronDown class="h-4 w-4 transition-transform" :class="{ 'rotate-180': soundEffectsOpen }" />
           </CollapsibleTrigger>
@@ -232,7 +232,7 @@ async function handleLogout(){
         <Separator />
 
         <div class="space-y-2">
-          <h3 class="text-sm font-semibold text-muted-foreground">Identity</h3>
+          <h3 class="text-sm font-semibold text-title-identity">Identity</h3>
           <div class="flex justify-between text-sm">
             <span class="text-muted-foreground">Display name</span>
             <span class="font-medium">{{ auth.displayName }}</span>
@@ -249,19 +249,19 @@ async function handleLogout(){
 
         <div class="space-y-2">
           <h3 class="text-sm font-semibold text-destructive">Danger Zone</h3>
-          <Button variant="destructive" class="w-full" @click="handleLogout()">
+          <PxButton class="w-full text-destructive" @click="handleLogout()">
             Log Out
-          </Button>
-          <Button variant="destructive" class="w-full" @click="confirmDeleteOpen = true">
-            <Trash2 class="mr-2 h-4 w-4" />
+          </PxButton>
+          <PxButton class="w-full text-destructive" @click="confirmDeleteOpen = true">
+            <Trash2 />
             Delete Identity
-          </Button>
+          </PxButton>
         </div>
       </div>
 
       <SheetFooter>
         <SheetClose as-child>
-          <Button variant="outline">Close</Button>
+          <PxButton>Close</PxButton>
         </SheetClose>
       </SheetFooter>
     </SheetContent>

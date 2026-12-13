@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { initials } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import PxButton from '@/components/pixel/PxButton.vue';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { PhoneOff, Mic, MicOff, Minimize2 } from 'lucide-vue-next';
 import { useAppStore } from '@/stores/app';
@@ -23,25 +25,14 @@ async function toggleMute() {
   }
 }
 
-function initials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '??';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[1][0]).toUpperCase();
-}
 </script>
 
 <template>
-  <div class="fixed inset-0 z-50 flex h-screen w-screen flex-col items-center justify-center gap-10 bg-background p-8">
-    <Button
-      variant="secondary"
-      class="absolute right-4 top-4 h-11 gap-2 rounded-full px-4 text-sm font-medium shadow-md"
-      title="Minimize"
-      @click="store.minimizeCall()"
-    >
-      <Minimize2 class="h-4 w-4" />
+  <div class="fixed inset-x-0 bottom-0 top-(--titlebar-h) z-50 flex flex-col items-center justify-center gap-10 bg-background p-8">
+    <PxButton class="absolute right-4 top-4" title="Minimize" @click="store.minimizeCall()">
+      <Minimize2 />
       Minimize
-    </Button>
+    </PxButton>
 
     <div class="flex w-full max-w-2xl flex-wrap items-start justify-center gap-6">
       <div

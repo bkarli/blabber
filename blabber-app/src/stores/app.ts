@@ -89,10 +89,14 @@ export const useAppStore = defineStore('app', {
 
     myAuthorIdFor: (state) => (spaceId: string) => state.myAuthorIdBySpace[spaceId] ?? null,
 
-    displayNameFor: (state) => (spaceId: string, authorId: string) => {
-      if (authorId === state.myAuthorIdBySpace[spaceId]) return 'You';
+    memberNameFor: (state) => (spaceId: string, authorId: string) => {
       const member = (state.membersBySpace[spaceId] ?? []).find((m) => m.author_id === authorId);
       return member?.display_name ?? authorId.slice(0, 8);
+    },
+
+    displayNameFor(): (spaceId: string, authorId: string) => string {
+      return (spaceId, authorId) =>
+        authorId === this.myAuthorIdBySpace[spaceId] ? 'You' : this.memberNameFor(spaceId, authorId);
     },
 
     displayNameForEndpoint: (state) => (spaceId: string, endpointId: string) => {
@@ -358,10 +362,6 @@ export const useAppStore = defineStore('app', {
       this.messagesByRoom[roomId] = Array.from(merged.values()).sort((a, b) => a.sent_at - b.sent_at);
     },
 
-    async loadFullImage(spaceId: string, roomId: string, messageKey: string) {
-      return invoke<Message>('get_exact_message', { spaceId, roomId, messageKey });
-    },
-
     async sendMessage(spaceId: string, roomId: string, content: string) {
       await invoke<void>('send_message', { spaceId, roomId, content });
       useSoundEffectsStore().play('message-send');
@@ -448,10 +448,6 @@ export const useAppStore = defineStore('app', {
       await invoke<void>('set_muted', { muted });
       this.isMuted = muted;
       useSoundEffectsStore().play(muted ? 'mute' : 'unmute');
-    },
-
-    async loadCallParticipants(roomId: string) {
-      return invoke<string[]>('list_call_participants', { roomId });
     },
 
     async loadMyAuthorId(spaceId: string) {

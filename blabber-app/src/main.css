@@ -30,6 +30,17 @@
   --color-chart-3: hsl(var(--chart-3));
   --color-chart-4: hsl(var(--chart-4));
   --color-chart-5: hsl(var(--chart-5));
+  --color-chat: hsl(var(--chat));
+  /* bold text colours (dark theme values; see .dark) */
+  --color-title-space: var(--title-space);
+  --color-title-rooms: var(--title-rooms);
+  --color-title-channels: var(--title-channels);
+  --color-title-audio: var(--title-audio);
+  --color-title-sound: var(--title-sound);
+  --color-title-identity: var(--title-identity);
+  --color-title: var(--title);
+  --color-title-name: var(--title-name);
+  --color-title-you: var(--title-you);
   --color-sidebar: hsl(var(--sidebar));
   --color-sidebar-foreground: hsl(var(--sidebar-foreground));
   --color-sidebar-primary: hsl(var(--sidebar-primary));
@@ -72,6 +83,16 @@
 --chart-3: 219 81.96% 78.43%; /* blue */
 --chart-4: 35 61.18% 76.86%; /* yellow */
 --chart-5: 113 32.94% 73.33%; /* green */
+--chat: 220 23.08% 94.90%; /* base, chat panel */
+--title-space: #DBB597; /* bold: the space name (RoomSidebar header) */
+--title-rooms: #CA97DB; /* bold: the Rooms section heading (RoomSidebar) */
+--title-channels: var(--title-rooms); /* bold: the Channels section heading (RoomSidebar), same as Rooms */
+--title-audio: #DBD18E; /* bold: settings section Audio */
+--title-sound: #DBA097; /* bold: settings section Sound Effects */
+--title-identity: #A197DB; /* bold: settings section Identity */
+--title: #C6DB97; /* bold: other headings (dialog / drawer titles, member list sections) */
+--title-name: #97D2DB; /* bold: names (other users' messages, open room in ChatHeader, app name in TitleBar) */
+--title-you: #C6DB97; /* bold: your own name above your messages */
 --sidebar: 218 25.10% 93.73%; /* mantle */
 --sidebar-foreground: 234 16.02% 35.49%; /* text */
 --sidebar-primary: 183 73.86% 34.51%; /* accent - Teal */
@@ -85,14 +106,14 @@
 .dark {
 
 --radius: 0.625rem;
---background: 232 23.40% 18.43%; /* base */
+--background: 228 5.49% 17.84%; /* #2B2C30, app background */
 --foreground: 227 68.25% 87.65%; /* text */
---card: 232 23.40% 18.43%; /* base */
+--card: 228 5.49% 17.84%; /* #2B2C30, app background */
 --card-foreground: 227 68.25% 87.65%; /* text */
---popover: 232 23.40% 18.43%; /* base */
+--popover: 228 5.49% 17.84%; /* #2B2C30, app background */
 --popover-foreground: 227 68.25% 87.65%; /* text */
 --primary: 171 46.84% 69.02%; /* accent - Teal */
---primary-foreground: 232 23.40% 18.43%; /* base */
+--primary-foreground: 228 7.69% 12.75%; /* #1E1F23 */
 --secondary: 230 18.80% 26.08%; /* surface0 */
 --secondary-foreground: 227 68.25% 87.65%; /* text */
 --muted: 230 18.80% 26.08%; /* surface0 */
@@ -108,11 +129,21 @@
 --chart-3: 224 26.67% 41.18%; /* blue */
 --chart-4: 30 8.24% 42.35%; /* yellow */
 --chart-5: 139 10.98% 38.82%; /* green */
---sidebar: 234 22.75% 17.25%; /* mantle */
+--chat: 228 7.69% 12.75%; /* #1E1F23, chat panel (MainView <main>) only */
+--title-space: #DBB597; /* bold: the space name (RoomSidebar header) */
+--title-rooms: #CA97DB; /* bold: the Rooms section heading (RoomSidebar) */
+--title-channels: var(--title-rooms); /* bold: the Channels section heading (RoomSidebar), same as Rooms */
+--title-audio: #DBD18E; /* bold: settings section Audio */
+--title-sound: #DBA097; /* bold: settings section Sound Effects */
+--title-identity: #A197DB; /* bold: settings section Identity */
+--title: #C6DB97; /* bold: other headings (dialog / drawer titles, member list sections) */
+--title-name: #97D2DB; /* bold: names (other users' messages, open room in ChatHeader, app name in TitleBar) */
+--title-you: #C6DB97; /* bold: your own name above your messages */
+--sidebar: 228 5.49% 17.84%; /* #2B2C30, app background */
 --sidebar-foreground: 227 68.25% 87.65%; /* text */
 --sidebar-primary: 171 46.84% 69.02%; /* accent - Teal */
---sidebar-primary-foreground: 232 23.40% 18.43%; /* base */
---sidebar-accent: 232 23.40% 18.43%; /* surface0 */
+--sidebar-primary-foreground: 228 7.69% 12.75%; /* #1E1F23 */
+--sidebar-accent: 228 5.49% 17.84%; /* #2B2C30, app background */
 --sidebar-accent-foreground: 227 68.25% 87.65%; /* text */
 --sidebar-border: 231 15.61% 33.92%; /* surface1 */
 --sidebar-ring: 231 15.61% 33.92%; /* surface1 */
@@ -124,5 +155,118 @@
   }
   body {
     @apply bg-background text-foreground;
+  }
+}
+
+/* one art px (= one sprite pixel) in css px; the single knob for the pixel-art scale */
+:root {
+  --px: 2px;
+  /* height of the app-drawn title bar (TitleBar.vue); overlays that cover the window start below it */
+  --titlebar-h: calc(var(--px) * 16);
+}
+
+/* 9-slice pixel-art frame, drawn on a ::before layer behind the content so the border never takes layout space
+   (padding and size come from lib/pixel-ui.ts frameStyle(), as do the per-frame slice numbers and sprite urls).
+   this class never names a specific asset. */
+@layer components {
+  .px-frame {
+    --px-cur: var(--px-img);
+    --px-dy: var(--px-dy-normal, 0);
+    position: relative;
+    isolation: isolate;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .px-frame::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-style: solid;
+    border-width: calc(var(--px) * var(--px-t)) calc(var(--px) * var(--px-r))
+      calc(var(--px) * var(--px-b)) calc(var(--px) * var(--px-l));
+    border-image-source: var(--px-cur);
+    border-image-slice: var(--px-t) var(--px-r) var(--px-b) var(--px-l) fill;
+    border-image-repeat: stretch;
+    image-rendering: pixelated;
+  }
+  /* fixed-size frames: the whole sprite scaled to the box, no slicing */
+  .px-frame[data-px-fit]::before {
+    border: 0;
+    border-image: none;
+    background: var(--px-cur) center / 100% 100% no-repeat;
+  }
+  /* state = which sprite --px-cur points at (used by both drawing modes above) and how far the content sits lower
+     in it (--px-dy, used by the padding from frameStyle()) */
+  .px-frame:hover {
+    --px-cur: var(--px-img-hovered);
+    --px-dy: var(--px-dy-hovered, 0);
+  }
+  .px-frame[data-selected],
+  .px-frame[data-state="active"] {
+    --px-cur: var(--px-img-selected);
+    --px-dy: var(--px-dy-selected, 0);
+  }
+  .px-frame[data-px-focus]:focus-within {
+    --px-cur: var(--px-img-focused);
+    --px-dy: var(--px-dy-focused, 0);
+  }
+  .px-frame:active {
+    --px-cur: var(--px-img-clicked);
+    --px-dy: var(--px-dy-clicked, 0);
+  }
+  .px-frame:disabled,
+  .px-frame[aria-disabled="true"],
+  .px-frame[data-disabled] {
+    --px-cur: var(--px-img-disabled);
+    --px-dy: var(--px-dy-disabled, 0);
+  }
+}
+
+/* pixel-art panel dividers (lib/pixel-ui.ts LINES): the line sprite is drawn as the border of that one edge, so it
+   takes the same layout space a css border would. border-image-width draws the end caps past the zero-width
+   adjacent borders. image-rendering is inherited, so it is reset for the panel's content. */
+@layer utilities {
+  .px-line-r,
+  .px-line-l,
+  .px-line-t,
+  .px-line-b {
+    border-style: solid;
+    border-width: 0;
+    border-image-repeat: stretch;
+    image-rendering: pixelated;
+  }
+  :is(.px-line-r, .px-line-l, .px-line-t, .px-line-b) > * {
+    image-rendering: auto;
+  }
+  .px-line-r {
+    border-right-width: calc(var(--px) * var(--px-divider_v-w));
+    border-image-source: var(--px-divider_v-img);
+    border-image-slice: var(--px-divider_v-cap) var(--px-divider_v-w) var(--px-divider_v-cap) 0;
+    border-image-width: calc(var(--px) * var(--px-divider_v-cap)) calc(var(--px) * var(--px-divider_v-w))
+      calc(var(--px) * var(--px-divider_v-cap)) 0;
+  }
+  .px-line-l {
+    border-left-width: calc(var(--px) * var(--px-divider_v-w));
+    border-image-source: var(--px-divider_v-img);
+    border-image-slice: var(--px-divider_v-cap) 0 var(--px-divider_v-cap) var(--px-divider_v-w);
+    border-image-width: calc(var(--px) * var(--px-divider_v-cap)) 0
+      calc(var(--px) * var(--px-divider_v-cap)) calc(var(--px) * var(--px-divider_v-w));
+  }
+  .px-line-t {
+    border-top-width: calc(var(--px) * var(--px-divider_h-w));
+    border-image-source: var(--px-divider_h-img);
+    border-image-slice: var(--px-divider_h-w) var(--px-divider_h-cap) 0 var(--px-divider_h-cap);
+    border-image-width: calc(var(--px) * var(--px-divider_h-w)) calc(var(--px) * var(--px-divider_h-cap)) 0
+      calc(var(--px) * var(--px-divider_h-cap));
+  }
+  .px-line-b {
+    border-bottom-width: calc(var(--px) * var(--px-divider_h-w));
+    border-image-source: var(--px-divider_h-img);
+    border-image-slice: 0 var(--px-divider_h-cap) var(--px-divider_h-w) var(--px-divider_h-cap);
+    border-image-width: 0 calc(var(--px) * var(--px-divider_h-cap)) calc(var(--px) * var(--px-divider_h-w))
+      calc(var(--px) * var(--px-divider_h-cap));
   }
 }

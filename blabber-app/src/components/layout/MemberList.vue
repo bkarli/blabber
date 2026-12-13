@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { initials } from '@/lib/utils';
+import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
 import { computed, onMounted, onUnmounted } from 'vue';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -20,9 +22,6 @@ const members = computed(() =>
 const humanCount = computed(() => members.value.filter((m) => !m.is_relay).length);
 const relayCount = computed(() => members.value.filter((m) => m.is_relay).length);
 
-function initials(name: string) {
-  return name.slice(0, 2).toUpperCase();
-}
 
 function isYou(authorId: string) {
   return authorId === store.myAuthorIdFor(props.spaceId);
@@ -59,9 +58,9 @@ function statusTitle(member: Member) {
 </script>
 
 <template>
-  <div class="flex h-full w-60 flex-col border-l border-border bg-sidebar">
-    <div class="flex h-12 shrink-0 items-center border-b border-border px-4">
-      <span class="text-xs font-semibold tracking-wide uppercase text-muted-foreground">
+  <div v-bind="frameAttrs('segment')" :style="frameStyle('segment')" class="px-frame flex h-full w-60 flex-col">
+    <div class="flex h-12 shrink-0 items-center px-line-b px-4">
+      <span class="text-xs font-semibold tracking-wide uppercase text-title">
         {{ humanCount }} Members<template v-if="relayCount"> · {{ relayCount }} Relay{{ relayCount > 1 ? 's' : '' }}</template>
       </span>
     </div>
@@ -71,7 +70,9 @@ function statusTitle(member: Member) {
         <div
           v-for="member in members"
           :key="member.author_id"
-          class="flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-accent"
+          v-bind="frameAttrs('ghostrow')"
+          :style="frameStyle('ghostrow')"
+          class="px-frame flex items-center gap-2"
         >
           <div v-if="!member.is_relay" class="relative shrink-0">
             <Avatar class="h-8 w-8">
@@ -85,7 +86,9 @@ function statusTitle(member: Member) {
           </div>
           <div
             v-else
-            class="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
+            v-bind="frameAttrs('avatar')"
+            :style="frameStyle('avatar')"
+            class="px-frame relative flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground"
             title="Blind relay - can seed this space's data but never decrypt it"
           >
             <Server class="h-4 w-4" />

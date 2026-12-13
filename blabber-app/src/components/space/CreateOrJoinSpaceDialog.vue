@@ -2,10 +2,9 @@
 import { ref } from 'vue';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import PxButton from '@/components/pixel/PxButton.vue';
+import PxTextField from '@/components/pixel/PxTextField.vue';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import { useAppStore } from '@/stores/app';
 import { useRouter } from 'vue-router';
 
@@ -77,7 +76,7 @@ async function handleJoin() {
         <TabsContent value="create" class="space-y-4 pt-4">
           <div class="space-y-2">
             <Label for="space-name">Space name</Label>
-            <Input
+            <PxTextField
               id="space-name"
               v-model="newSpaceName"
               placeholder="My Space"
@@ -85,25 +84,26 @@ async function handleJoin() {
             />
           </div>
           <p v-if="createError" class="text-sm text-destructive">{{ createError }}</p>
-          <Button class="w-full" :disabled="creating" @click="handleCreate">
+          <PxButton class="w-full" :disabled="creating" @click="handleCreate">
             {{ creating ? 'Creating...' : 'Create Space' }}
-          </Button>
+          </PxButton>
         </TabsContent>
 
         <TabsContent value="join" class="space-y-4 pt-4">
           <div class="space-y-2">
             <Label for="invite-ticket">Invite code</Label>
-          <Textarea
+          <PxTextField
+            multiline
             id="invite-ticket"
             v-model="inviteTicket"
             placeholder="Paste an invite code..."
-            class="h-24 resize-none whitespace-pre-wrap break-all font-mono text-xs"
+            class="h-24 whitespace-pre-wrap break-all font-mono text-xs"
           />
           </div>
           <p v-if="joinError" class="text-sm text-destructive">{{ joinError }}</p>
-          <Button class="w-full" :disabled="joining" @click="handleJoin">
+          <PxButton class="w-full" :disabled="joining" @click="handleJoin">
             {{ joining ? 'Joining...' : 'Join Space' }}
-          </Button>
+          </PxButton>
         </TabsContent>
       </Tabs>
     </DialogContent>

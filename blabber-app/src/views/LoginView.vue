@@ -2,8 +2,8 @@
 import { ref, onMounted } from 'vue';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import PxButton from '@/components/pixel/PxButton.vue';
+import PxTextField from '@/components/pixel/PxTextField.vue';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { api } from '@/lib/tauri';
@@ -11,7 +11,6 @@ import { useAuthStore } from '@/stores/auth';
 
 const auth = useAuthStore();
 
-// --- create identity ---
 const newDisplayName = ref('');
 const newPassword = ref('');
 const createError = ref<string | null>(null);
@@ -33,7 +32,6 @@ async function handleCreate() {
   }
 }
 
-// --- login with existing identity ---
 const identities = ref<string[]>([]);
 const selectedIdentity = ref('');
 const loginPassword = ref('');
@@ -69,7 +67,7 @@ async function handleLogin() {
 </script>
 
 <template>
-  <div class="flex min-h-screen items-center justify-center bg-background p-4">
+  <div class="flex min-h-full items-center justify-center bg-chat p-4">
     <Card class="w-full max-w-sm">
       <CardHeader>
         <CardTitle>Welcome to Blabber</CardTitle>
@@ -102,7 +100,7 @@ async function handleLogin() {
               </div>
               <div class="space-y-2">
                 <Label for="login-password">Password</Label>
-                <Input
+                <PxTextField
                   id="login-password"
                   v-model="loginPassword"
                   type="password"
@@ -110,20 +108,20 @@ async function handleLogin() {
                 />
               </div>
               <p v-if="loginError" class="text-sm text-destructive">{{ loginError }}</p>
-              <Button class="w-full" :disabled="loggingIn" @click="handleLogin">
+              <PxButton class="w-full" :disabled="loggingIn" @click="handleLogin">
                 {{ loggingIn ? 'Logging in...' : 'Login' }}
-              </Button>
+              </PxButton>
             </template>
           </TabsContent>
 
           <TabsContent value="create" class="space-y-4 pt-4">
             <div class="space-y-2">
-              <Label for="new-display-name">Display Name</Label>
-              <Input id="new-display-name" v-model="newDisplayName" placeholder="Alice" />
+              <Label for="new-display-name">Display name</Label>
+              <PxTextField id="new-display-name" v-model="newDisplayName" placeholder="Alice" />
             </div>
             <div class="space-y-2">
               <Label for="new-password">Password</Label>
-              <Input
+              <PxTextField
                 id="new-password"
                 v-model="newPassword"
                 type="password"
@@ -131,9 +129,9 @@ async function handleLogin() {
               />
             </div>
             <p v-if="createError" class="text-sm text-destructive">{{ createError }}</p>
-            <Button class="w-full" :disabled="creating" @click="handleCreate">
+            <PxButton class="w-full" :disabled="creating" @click="handleCreate">
               {{ creating ? 'Creating...' : 'Create Identity' }}
-            </Button>
+            </PxButton>
           </TabsContent>
         </Tabs>
       </CardContent>

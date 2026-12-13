@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { initials } from '@/lib/utils';
+import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Button } from '@/components/ui/button';
+import PxButton from '@/components/pixel/PxButton.vue';
 import {
   AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription,
   AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
@@ -16,14 +18,7 @@ import UserProfileBar from '@/components/layout/UserProfileBar.vue';
 
 const MAX_VISIBLE_PARTICIPANTS = 5;
 
-function initials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '??';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[1][0]).toUpperCase();
-}
 
-// props must be declared BEFORE anything below references it
 const props = defineProps<{ spaceId: string; activeRoomId?: string }>();
 
 const router = useRouter();
@@ -90,7 +85,6 @@ async function joinChannel(channelId: string) {
     console.error('failed to join call room', e);
   }
 }
-// this block must come after `props` is declared above
 onMounted(() => {
   store.loadRooms(props.spaceId);
   store.loadChannels(props.spaceId);
@@ -108,67 +102,68 @@ watch(
 </script>
 
 <template>
-  <div class="flex h-full w-60 flex-col border-r border-border bg-sidebar">
-    <div class="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
-      <span class="truncate font-semibold">{{ space?.name ?? 'Space' }}</span>
+  <div v-bind="frameAttrs('segment')" :style="frameStyle('segment')" class="px-frame flex h-full w-60 flex-col">
+    <div class="flex h-12 shrink-0 items-center justify-between px-line-b px-4">
+      <span class="truncate font-semibold text-title-space">{{ space?.name ?? 'Space' }}</span>
       <div class="flex items-center gap-1">
-        <Button
-          variant="ghost"
-          size="icon"
-          class="h-7 w-7 text-muted-foreground hover:text-foreground"
+        <PxButton
+          frame="ghostbutton"
+          class="text-muted-foreground hover:text-foreground"
           title="Get invite"
           @click="handleShare"
         >
-          <Check v-if="copied" class="h-4 w-4 text-primary" />
-          <Share2 v-else class="h-4 w-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          class="h-7 w-7 text-muted-foreground hover:text-foreground"
+          <Check v-if="copied" class="text-primary" />
+          <Share2 v-else />
+        </PxButton>
+        <PxButton
+          frame="ghostbutton"
+          class="text-muted-foreground hover:text-foreground"
           title="Get relay invite (for a blabber-root server - never carries this space's decryption key)"
           @click="handleShareRelay"
         >
-          <Check v-if="relayCopied" class="h-4 w-4 text-primary" />
-          <Server v-else class="h-4 w-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          class="h-7 w-7 text-muted-foreground hover:text-destructive"
+          <Check v-if="relayCopied" class="text-primary" />
+          <Server v-else />
+        </PxButton>
+        <PxButton
+          frame="ghostbutton"
+          class="text-muted-foreground hover:text-destructive"
           @click="confirmLeaveOpen = true"
         >
-          <LogOut class="h-4 w-4" />
-        </Button>
+          <LogOut />
+        </PxButton>
       </div>
     </div>
 
     <ScrollArea class="flex-1 px-2 py-3">
       <div class="flex items-center justify-between px-2 pb-2">
-        <span class="text-xs font-semibold tracking-wide uppercase text-muted-foreground">Rooms</span>
-        <button
-          class="text-muted-foreground transition-colors hover:text-foreground"
+        <span class="text-xs font-semibold tracking-wide uppercase text-title-rooms">Rooms</span>
+        <PxButton
+          frame="ghostbutton"
+          class="text-muted-foreground hover:text-foreground"
+          title="Create room"
           @click="createRoomOpen = true"
         >
-          <Plus class="h-4 w-4" />
-        </button>
+          <Plus />
+        </PxButton>
       </div>
 
       <div class="flex flex-col gap-0.5">
-        <button
+        <PxButton
           v-for="room in rooms"
           :key="room.id"
-          class="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          :class="{ 'bg-accent text-foreground': room.id === activeRoomId }"
+          frame="ghostrow"
+          class="w-full justify-start font-normal text-muted-foreground hover:text-foreground"
+          :class="{ 'text-foreground': room.id === activeRoomId }"
+          :selected="room.id === activeRoomId"
           @click="openRoom(room.id)"
         >
-          <Hash class="h-4 w-4 shrink-0" />
+          <Hash />
           <span class="truncate">{{ room.name }}</span>
           <span
             v-if="store.isRoomUnread(room.id)"
             class="ml-auto h-2 w-2 shrink-0 rounded-full bg-green-500"
           />
-        </button>
+        </PxButton>
 
         <p v-if="rooms.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
           No rooms yet.
@@ -176,24 +171,27 @@ watch(
       </div>
 
       <div class="flex items-center justify-between px-2 pb-2">
-        <span class="text-xs font-semibold tracking-wide uppercase text-muted-foreground">Channels</span>
-        <button
-          class="text-muted-foreground transition-colors hover:text-foreground"
+        <span class="text-xs font-semibold tracking-wide uppercase text-title-channels">Channels</span>
+        <PxButton
+          frame="ghostbutton"
+          class="text-muted-foreground hover:text-foreground"
+          title="Create channel"
           @click="createChannelOpen = true"
         >
-          <Plus class="h-4 w-4" />
-        </button>
+          <Plus />
+        </PxButton>
       </div>
 
       <div class="flex flex-col gap-0.5">
         <div v-for="channel in channels" :key="channel.id">
-          <button
-            class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          <PxButton
+            frame="ghostrow"
+            class="w-full justify-start font-normal text-muted-foreground hover:text-foreground"
             @click="joinChannel(channel.id)"
           >
-            <Volume2 class="h-4 w-4 shrink-0" />
+            <Volume2 />
             <span class="truncate">{{ channel.name }}</span>
-          </button>
+          </PxButton>
 
           <div
             v-if="store.participantsFor(channel.id).length > 0"

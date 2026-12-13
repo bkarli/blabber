@@ -21,7 +21,8 @@ const delegatedProps = reactiveOmit(props, "class")
     v-bind="delegatedProps"
     :class="
       cn(
-        'bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px',
+        props.orientation === 'vertical' ? 'px-line-l h-full w-0' : 'px-line-t h-0 w-full',
+        'shrink-0',
         props.class,
       )
     "

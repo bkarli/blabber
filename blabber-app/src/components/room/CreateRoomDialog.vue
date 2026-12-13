@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import PxButton from '@/components/pixel/PxButton.vue';
+import PxTextField from '@/components/pixel/PxTextField.vue';
+import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useAppStore } from '@/stores/app';
@@ -21,7 +22,7 @@ const memberSearch = ref('');
 const creating = ref(false);
 const error = ref<string | null>(null);
 
-// get everyone except relay and yourself
+// everyone except relays and yourself
 const members = computed(() => {
   const me = store.myAuthorIdFor(props.spaceId);
   return store
@@ -91,7 +92,7 @@ async function handleCreate() {
       <div class="space-y-4 pt-2">
         <div class="space-y-2">
           <Label for="room-name">Room name</Label>
-          <Input
+          <PxTextField
             id="room-name"
             v-model="roomName"
             placeholder="general"
@@ -111,12 +112,14 @@ async function handleCreate() {
               {{ selectedMemberIds.length }} selected
             </span>
           </div>
-          <Input v-model="memberSearch" placeholder="Search people..." />
-          <div class="max-h-48 overflow-y-auto rounded-md border p-1">
+          <PxTextField v-model="memberSearch" placeholder="Search people..." />
+          <div v-bind="frameAttrs('text')" :style="frameStyle('text')" class="px-frame flex max-h-48 flex-col gap-0.5 overflow-y-auto">
             <label
               v-for="m in filteredMembers"
               :key="m.author_id"
-              class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-accent"
+              v-bind="frameAttrs('ghostrow')"
+              :style="frameStyle('ghostrow')"
+              class="px-frame flex cursor-pointer items-center gap-2 text-sm"
             >
               <input
                 v-model="selectedMemberIds"
@@ -136,9 +139,9 @@ async function handleCreate() {
         </div>
 
         <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
-        <Button class="w-full" :disabled="creating" @click="handleCreate">
+        <PxButton class="w-full" :disabled="creating" @click="handleCreate">
           {{ creating ? 'Creating...' : 'Create Room' }}
-        </Button>
+        </PxButton>
       </div>
     </DialogContent>
   </Dialog>

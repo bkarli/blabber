@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { initials } from '@/lib/utils';
 import { computed, watch, onMounted, nextTick, ref } from 'vue';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -7,6 +8,7 @@ import { Message, MessageAvatar, MessageContent } from '@/components/ui/message'
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { useAppStore, type MessageContent as MsgContent } from '@/stores/app';
 import { File } from 'lucide-vue-next';
+import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
 
 const props = defineProps<{ spaceId: string; roomId: string }>();
 const store = useAppStore();
@@ -20,7 +22,7 @@ interface ContentWithTime {
 
 interface MessageGroup {
   author: string;
-  sentAt: number; // still useful for the header timestamp
+  sentAt: number;
   contents: ContentWithTime[];
   isOwn: boolean;
 }
@@ -67,7 +69,7 @@ async function downloadFile(mediaKey: string, filename: string) {
     }
 
     const savePath = await save({ defaultPath: filename });
-    if (!savePath) return; // user cancelled
+    if (!savePath) return;
 
     const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
     await writeFile(savePath, bytes);
@@ -102,13 +104,10 @@ function formatTime(ms: number) {
   return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function initials(name: string) {
-  return name.slice(0, 2).toUpperCase();
-}
 </script>
 
 <template>
-  <ScrollArea data-message-scroll class="min-h-0 flex-1 px-4">
+  <ScrollArea data-message-scroll class="min-h-0 flex-1 bg-chat px-4">
     <div class="flex flex-col gap-4 py-4">
       <Message
         v-for="(group, i) in grouped"
@@ -118,28 +117,38 @@ function initials(name: string) {
       >
         <MessageAvatar>
           <Avatar>
-            <AvatarFallback>{{ initials(displayName(group.author)) }}</AvatarFallback>
+            <AvatarFallback :own="group.isOwn">
+              {{ initials(store.memberNameFor(spaceId, group.author)) }}
+            </AvatarFallback>
           </Avatar>
         </MessageAvatar>
         <MessageContent class="flex-1 min-w-0">
           <div class="mb-1 flex items-baseline gap-2">
-            <span class="text-sm font-semibold">{{ displayName(group.author) }}</span>
+            <span class="text-sm font-semibold" :class="group.isOwn ? 'text-title-you' : 'text-title-name'">{{ displayName(group.author) }}</span>
             <span class="text-xs text-muted-foreground">{{ formatTime(group.sentAt) }}</span>
           </div>
 
           <BubbleGroup>
             <template v-for="(item, j) in group.contents" :key="j">
+              <!-- ghost variant: no shadcn fill or rounding; its max-w-full needs the data-variant override -->
               <Bubble
                 v-if="'Text' in item.content"
-                :variant="group.isOwn ? 'default' : 'muted'"
-                class="max-w-[320px] w-fit break-words whitespace-pre-wrap"
+                variant="ghost"
+                class="max-w-[320px] data-[variant=ghost]:max-w-[320px] w-fit break-words whitespace-pre-wrap"
               >
-                <BubbleContent>{{ item.content.Text.text }}</BubbleContent>
+                <BubbleContent
+                  v-bind="frameAttrs(group.isOwn ? 'ownbubble' : 'bubble')"
+                  :style="frameStyle(group.isOwn ? 'ownbubble' : 'bubble')"
+                  class="px-frame rounded-none border-0"
+                  :class="group.isOwn ? 'text-primary-foreground' : 'text-foreground'"
+                >{{ item.content.Text.text }}</BubbleContent>
               </Bubble>
 
               <div
                 v-else-if="'Image' in item.content"
-                class="max-w-[240px] cursor-pointer overflow-hidden rounded-lg border border-border"
+                v-bind="frameAttrs(group.isOwn ? 'ownmedia' : 'media')"
+                :style="frameStyle(group.isOwn ? 'ownmedia' : 'media')"
+                class="px-frame max-w-[240px] w-fit cursor-pointer"
                 @click="openFullImage(item.content.Image.media_key, item.content.Image.mime)"
               >
                 <img
@@ -152,13 +161,16 @@ function initials(name: string) {
 
               <div
                 v-else-if="'File' in item.content"
-                class="flex items-center gap-2 rounded-lg border border-border p-3 cursor-pointer"
+                v-bind="frameAttrs(group.isOwn ? 'ownbubble' : 'bubble')"
+                :style="frameStyle(group.isOwn ? 'ownbubble' : 'bubble')"
+                class="px-frame flex w-fit cursor-pointer items-center gap-2"
+                :class="group.isOwn ? 'text-primary-foreground' : 'text-foreground'"
                 @click="downloadFile(item.content.File.media_key, item.content.File.filename)"
               >
-                <File class="h-6 w-6 text-muted-foreground" />
+                <File class="h-6 w-6 opacity-70" />
                 <div class="min-w-0">
                   <p class="truncate text-sm font-medium">{{ item.content.File.filename }}</p>
-                  <p class="text-xs text-muted-foreground">{{ (item.content.File.size / 1024).toFixed(1) }} KB</p>
+                  <p class="text-xs opacity-70">{{ (item.content.File.size / 1024).toFixed(1) }} KB</p>
                 </div>
               </div>
             </template>

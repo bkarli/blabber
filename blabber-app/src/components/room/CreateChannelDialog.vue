@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import PxButton from '@/components/pixel/PxButton.vue';
+import PxTextField from '@/components/pixel/PxTextField.vue';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -18,7 +18,6 @@ const open = defineModel<boolean>('open', { default: false });
 const props = defineProps<{ spaceId: string }>();
 const store = useAppStore();
 
-// Replace with your real options
 const options = [
   { value: 'members', label: 'Members only' },
   { value: 'admins', label: 'Admins only' },
@@ -31,7 +30,6 @@ const selectedOption = ref<string | undefined>(undefined);
 const creating = ref(false);
 const error = ref<string | null>(null);
 
-// Clear the selection when the checkbox is unticked
 watch(isPrivate, (checked) => {
   if (!checked) selectedOption.value = undefined;
 });
@@ -49,12 +47,11 @@ async function handleCreate() {
     return;
   }
   if (isPrivate.value && !selectedOption.value) {
-    error.value = 'Please choose an option.';
+    error.value = 'Choose who can access the channel.';
     return;
   }
   creating.value = true;
   try {
-    // Adjust to match your store's signature
     await store.createChannel(props.spaceId, channelName.value.trim(), {
       isPrivate: isPrivate.value,
       option: selectedOption.value,
@@ -73,12 +70,12 @@ async function handleCreate() {
   <Dialog v-model:open="open">
     <DialogContent class="sm:max-w-sm">
       <DialogHeader>
-        <DialogTitle>Create a Channel</DialogTitle>
+        <DialogTitle>Create a channel</DialogTitle>
       </DialogHeader>
       <div class="space-y-4 pt-2">
         <div class="space-y-2">
-          <Label for="channel-name">Channel Name</Label>
-          <Input
+          <Label for="channel-name">Channel name</Label>
+          <PxTextField
             id="channel-name"
             v-model="channelName"
             placeholder="general"
@@ -106,9 +103,9 @@ async function handleCreate() {
         </div>
 
         <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
-        <Button class="w-full" :disabled="creating" @click="handleCreate">
+        <PxButton class="w-full" :disabled="creating" @click="handleCreate">
           {{ creating ? 'Creating...' : 'Create Channel' }}
-        </Button>
+        </PxButton>
       </div>
     </DialogContent>
   </Dialog>
