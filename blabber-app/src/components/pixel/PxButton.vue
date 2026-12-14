@@ -39,7 +39,7 @@ const onPress = usePressSound(() => props.frame, () => props.sound);
     :class="cn(
       'px-frame inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap text-sm font-medium text-foreground',
       'cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-      'disabled:cursor-default disabled:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:size-(--icon) [&_svg]:shrink-0',
+      'disabled:cursor-default disabled:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0',
       props.class,
     )"
   >

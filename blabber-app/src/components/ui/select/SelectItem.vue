@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { SelectItemProps } from "reka-ui"
+import PxIcon from "@/components/pixel/PxIcon.vue"
 import type { HTMLAttributes } from "vue"
-import { Check } from "@lucide/vue"
 import { reactiveOmit } from "@vueuse/core"
 import { cn } from "cn"
 import {
@@ -32,7 +32,7 @@ const forwardedProps = useForwardProps(delegatedProps)
     <span class="absolute right-2 flex size-3.5 items-center justify-center">
       <SelectItemIndicator>
         <slot name="indicator-icon">
-          <Check class="size-(--icon)" />
+          <PxIcon name="check" />
         </slot>
       </SelectItemIndicator>
     </span>

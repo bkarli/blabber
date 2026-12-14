@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { DialogContentEmits, DialogContentProps } from "reka-ui"
 import type { HTMLAttributes } from "vue"
-import { X } from "@lucide/vue"
 import { reactiveOmit } from "@vueuse/core"
 import {
   DialogClose,
@@ -12,6 +11,7 @@ import {
 import { cn } from "@/lib/utils"
 import { frameAttrs, frameStyle } from "@/lib/pixel-ui"
 import SheetOverlay from "./SheetOverlay.vue"
+import PxIcon from "@/components/pixel/PxIcon.vue"
 
 interface SheetContentProps extends DialogContentProps {
   class?: HTMLAttributes["class"]
@@ -56,7 +56,7 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
       <DialogClose
         class="ring-offset-background focus:ring-ring data-[state=open]:bg-secondary absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none"
       >
-        <X class="size-(--icon)" />
+        <PxIcon name="x" />
         <span class="sr-only">Close</span>
       </DialogClose>
     </DialogContent>

@@ -2,9 +2,9 @@
 import { ref } from 'vue';
 import PxTextField from '@/components/pixel/PxTextField.vue';
 import PxButton from '@/components/pixel/PxButton.vue';
-import { Send, Image as ImageIcon, Paperclip } from 'lucide-vue-next';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useAppStore } from '@/stores/app';
+import PxIcon from '@/components/pixel/PxIcon.vue';
 
 const props = defineProps<{ spaceId: string; roomId: string }>();
 const store = useAppStore();
@@ -56,10 +56,10 @@ async function pickFile() {
 <template>
   <div class="flex h-16 gap-2 px-line-t p-3">
     <PxButton frame="ghostbutton" class="self-center" :disabled="sending" @click="pickImage">
-      <ImageIcon />
+      <PxIcon name="image" />
     </PxButton>
     <PxButton frame="ghostbutton" class="self-center" :disabled="sending" @click="pickFile">
-      <Paperclip />
+      <PxIcon name="paperclip" />
     </PxButton>
     <PxTextField
       v-model="content"
@@ -68,7 +68,7 @@ async function pickFile() {
       @keyup.enter="send"
     />
     <PxButton frame="sendbutton" :sound="false" class="text-chat disabled:text-chat" :disabled="sending || !content.trim()" @click="send">
-      <Send />
+      <PxIcon name="send" />
     </PxButton>
   </div>
 </template>

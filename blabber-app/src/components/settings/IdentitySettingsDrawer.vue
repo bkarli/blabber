@@ -13,11 +13,11 @@ import { Separator } from '@/components/ui/separator';
 import PxButton from '@/components/pixel/PxButton.vue';
 import { Switch } from '@/components/ui/switch';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Mic, Volume2, Trash2, PlayCircle, ChevronDown } from 'lucide-vue-next';
 import { api, type AudioDeviceInfo } from '@/lib/tauri';
 import { useAuthStore } from '@/stores/auth';
 import { useSoundEffectsStore } from '@/stores/soundEffects';
 import type { SoundEffectId } from '@/lib/soundEffects';
+import PxIcon from '@/components/pixel/PxIcon.vue';
 
 const soundEffects = useSoundEffectsStore();
 const soundEffectsOpen = ref(false);
@@ -153,7 +153,7 @@ async function handleLogout(){
 
           <div class="space-y-2">
             <Label class="flex items-center gap-2">
-              <Mic class="size-(--icon)" /> Input device
+              <PxIcon name="mic" /> Input device
             </Label>
             <Select v-model="selectedInput">
               <SelectTrigger>
@@ -174,7 +174,7 @@ async function handleLogout(){
 
           <div class="space-y-2">
             <Label class="flex items-center gap-2">
-              <Volume2 class="size-(--icon)" /> Output device
+              <PxIcon name="volume-2" /> Output device
             </Label>
             <div class="flex gap-2">
               <Select v-model="selectedOutput">
@@ -193,7 +193,7 @@ async function handleLogout(){
                 </SelectContent>
               </Select>
               <PxButton frame="ghostbutton" class="self-center" :disabled="testingSound" title="Test sound" @click="testSound">
-                <PlayCircle />
+                <PxIcon name="circle-play" />
               </PxButton>
             </div>
           </div>
@@ -211,7 +211,7 @@ async function handleLogout(){
         <Collapsible v-model:open="soundEffectsOpen">
           <CollapsibleTrigger class="flex w-full items-center justify-between text-sm font-semibold text-title-sound">
             Sound Effects
-            <ChevronDown class="size-(--icon) transition-transform" :class="{ 'rotate-180': soundEffectsOpen }" />
+            <PxIcon name="chevron-down" class="transition-transform" :class="{ 'rotate-180': soundEffectsOpen }" />
           </CollapsibleTrigger>
           <CollapsibleContent class="space-y-3 pt-3">
             <div
@@ -253,7 +253,7 @@ async function handleLogout(){
             Log Out
           </PxButton>
           <PxButton class="w-full text-destructive" @click="confirmDeleteOpen = true">
-            <Trash2 />
+            <PxIcon name="trash-2" />
             Delete Identity
           </PxButton>
         </div>

@@ -7,8 +7,8 @@ import { Bubble, BubbleContent, BubbleGroup } from '@/components/ui/bubble';
 import { Message, MessageAvatar, MessageContent } from '@/components/ui/message';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { useAppStore, type MessageContent as MsgContent } from '@/stores/app';
-import { File } from 'lucide-vue-next';
 import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
+import PxIcon from '@/components/pixel/PxIcon.vue';
 
 const props = defineProps<{ spaceId: string; roomId: string }>();
 const store = useAppStore();
@@ -167,7 +167,7 @@ function formatTime(ms: number) {
                 :class="group.isOwn ? 'text-primary-foreground' : 'text-foreground'"
                 @click="downloadFile(item.content.File.media_key, item.content.File.filename)"
               >
-                <File class="h-6 w-6 opacity-70" />
+                <PxIcon name="file" class="opacity-70" />
                 <div class="min-w-0">
                   <p class="truncate text-sm font-medium">{{ item.content.File.filename }}</p>
                   <p class="text-xs opacity-70">{{ (item.content.File.size / 1024).toFixed(1) }} KB</p>

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { Minus, Square, Copy, X } from 'lucide-vue-next';
 import PxButton from '@/components/pixel/PxButton.vue';
+import PxIcon from '@/components/pixel/PxIcon.vue';
 
 
 const appWindow = getCurrentWindow();
@@ -30,7 +30,7 @@ onUnmounted(() => unlistenResize?.());
     <span data-tauri-drag-region class="text-sm font-semibold text-title-name">Blabber</span>
     <div class="flex items-center gap-1">
       <PxButton frame="ghostbutton" class="text-muted-foreground hover:text-foreground" title="Minimize" @click="appWindow.minimize()">
-        <Minus />
+        <PxIcon name="minus" />
       </PxButton>
       <PxButton
         frame="ghostbutton"
@@ -38,11 +38,11 @@ onUnmounted(() => unlistenResize?.());
         :title="maximized ? 'Restore' : 'Maximize'"
         @click="appWindow.toggleMaximize()"
       >
-        <Copy v-if="maximized" />
-        <Square v-else />
+        <PxIcon name="copy" v-if="maximized" />
+        <PxIcon name="square" v-else />
       </PxButton>
       <PxButton frame="ghostbutton" class="text-muted-foreground hover:text-destructive" title="Close" @click="appWindow.close()">
-        <X />
+        <PxIcon name="x" />
       </PxButton>
     </div>
   </header>

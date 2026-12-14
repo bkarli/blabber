@@ -5,8 +5,8 @@ import { ref } from 'vue';
 import { useDraggable } from '@vueuse/core';
 import PxButton from '@/components/pixel/PxButton.vue';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
-import { PhoneOff, Mic, MicOff, GripVertical, Maximize2 } from 'lucide-vue-next';
 import { useAppStore } from '@/stores/app';
+import PxIcon from '@/components/pixel/PxIcon.vue';
 
 const MAX_VISIBLE_AVATARS = 3;
 
@@ -53,7 +53,7 @@ async function toggleMute() {
       class="flex cursor-grab items-center gap-3 active:cursor-grabbing"
       title="Drag to move"
     >
-      <GripVertical class="size-(--icon) shrink-0 text-muted-foreground/60" />
+      <PxIcon name="grip-vertical" class="shrink-0 text-muted-foreground/60" />
 
       <div class="flex -space-x-4">
         <Avatar
@@ -81,22 +81,22 @@ async function toggleMute() {
         title="Expand"
         @click.stop="store.expandCall()"
       >
-        <Maximize2 />
+        <PxIcon name="maximize-2" />
       </PxButton>
       <PxButton
         frame="ghostbutton"
         :class="store.isMuted ? 'text-destructive' : 'text-muted-foreground'"
         @click.stop="toggleMute"
       >
-        <MicOff v-if="store.isMuted" />
-        <Mic v-else />
+        <PxIcon name="mic-off" v-if="store.isMuted" />
+        <PxIcon name="mic" v-else />
       </PxButton>
       <PxButton
         frame="ghostbutton"
         class="text-destructive"
         @click.stop="hangUp"
       >
-        <PhoneOff />
+        <PxIcon name="phone-off" />
       </PxButton>
     </div>
   </div>

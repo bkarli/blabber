@@ -7,9 +7,9 @@ import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
 import { initials } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Plus } from 'lucide-vue-next';
 import { useAppStore } from '@/stores/app';
 import CreateOrJoinSpaceDialog from '@/components/space/CreateOrJoinSpaceDialog.vue';
+import PxIcon from '@/components/pixel/PxIcon.vue';
 
 const router = useRouter();
 const route = useRoute();
@@ -64,11 +64,11 @@ function openSpace(spaceId: string) {
           <TooltipTrigger as-child>
             <PxButton
               :frame="showNames ? 'spacebuttonwide' : 'spacebutton'"
-              class="min-w-0 text-sm text-foreground [&_svg]:size-[calc(var(--px)*10)]"
+              class="min-w-0 text-sm text-foreground"
               :class="showNames && 'w-full justify-start'"
               @click="dialogOpen = true"
             >
-              <Plus />
+              <PxIcon name="plus" />
               <span v-if="showNames" class="truncate">Add a space</span>
             </PxButton>
           </TooltipTrigger>

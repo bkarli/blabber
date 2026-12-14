@@ -8,11 +8,11 @@ import UserProfileBar from '@/components/layout/UserProfileBar.vue';
 import ChatHeader from '@/components/chat/ChatHeader.vue';
 import MessageList from '@/components/chat/MessageList.vue';
 import MessageInput from '@/components/chat/MessageInput.vue';
-import { MessageSquare } from 'lucide-vue-next';
 import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
 import { useAppStore } from '@/stores/app';
 import { artPxSize, useResizableWidth } from '@/lib/resizable';
 import { SPACE_SIDEBAR_WIDTH } from '@/lib/pixel-ui';
+import PxIcon from '@/components/pixel/PxIcon.vue';
 
 const route = useRoute();
 const store = useAppStore();
@@ -69,7 +69,7 @@ watch(roomId, (id) => store.setActiveRoom(id ?? null), { immediate: true });
       <template v-else-if="spaceId">
         <div class="flex flex-1 flex-col items-center justify-center gap-3">
           <div v-bind="frameAttrs('avatar')" :style="frameStyle('avatar')" class="px-frame flex h-16 w-16 items-center justify-center">
-            <MessageSquare class="h-8 w-8 text-muted-foreground" />
+            <PxIcon name="message-square" :scale="2" class="text-muted-foreground" />
           </div>
           <p class="text-sm text-muted-foreground">Select a room to start chatting.</p>
         </div>
@@ -78,7 +78,7 @@ watch(roomId, (id) => store.setActiveRoom(id ?? null), { immediate: true });
       <template v-else>
         <div class="flex flex-1 flex-col items-center justify-center gap-3">
           <div v-bind="frameAttrs('avatar')" :style="frameStyle('avatar')" class="px-frame flex h-16 w-16 items-center justify-center">
-            <MessageSquare class="h-8 w-8 text-muted-foreground" />
+            <PxIcon name="message-square" :scale="2" class="text-muted-foreground" />
           </div>
           <p class="text-sm text-muted-foreground">Select a space to get started, or create one.</p>
         </div>

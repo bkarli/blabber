@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import type { SelectTriggerProps } from "reka-ui"
 import type { HTMLAttributes } from "vue"
-import { ChevronDown } from "@lucide/vue"
 import { reactiveOmit } from "@vueuse/core"
 import { cn } from "cn"
 import { SelectIcon, SelectTrigger, useForwardProps } from "reka-ui"
 import { frameAttrs, frameStyle } from "@/lib/pixel-ui"
+import PxIcon from "@/components/pixel/PxIcon.vue"
 
 const props = withDefaults(
   defineProps<SelectTriggerProps & { class?: HTMLAttributes["class"], size?: "sm" | "default" }>(),
@@ -29,7 +29,7 @@ const forwardedProps = useForwardProps(delegatedProps)
   >
     <slot />
     <SelectIcon as-child>
-      <ChevronDown class="size-(--icon) opacity-50" />
+      <PxIcon name="chevron-down" class="opacity-50" />
     </SelectIcon>
   </SelectTrigger>
 </template>

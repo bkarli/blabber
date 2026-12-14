@@ -4,8 +4,8 @@ import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
 import { computed, onMounted, onUnmounted } from 'vue';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
-import { Server } from 'lucide-vue-next';
 import { useAppStore, type Member } from '@/stores/app';
+import PxIcon from '@/components/pixel/PxIcon.vue';
 
 const CONNECTION_POLL_INTERVAL_MS = 5000;
 
@@ -91,7 +91,7 @@ function statusTitle(member: Member) {
             class="px-frame relative flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground"
             title="Blind relay - can seed this space's data but never decrypt it"
           >
-            <Server class="size-(--icon)" />
+            <PxIcon name="server" />
             <span
               class="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-sidebar"
               :class="statusColor(member)"

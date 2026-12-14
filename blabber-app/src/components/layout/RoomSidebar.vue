@@ -9,12 +9,12 @@ import {
   AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription,
   AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
 } from '@/components/ui/alert-dialog';
-import { Share2, Server, Check, Plus, Hash, Volume2, LogOut } from 'lucide-vue-next';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { useAppStore } from '@/stores/app';
 import CreateRoomDialog from '@/components/room/CreateRoomDialog.vue';
 import CreateChannelDialog from '@/components/room/CreateChannelDialog.vue';
 import UserProfileBar from '@/components/layout/UserProfileBar.vue';
+import PxIcon from '@/components/pixel/PxIcon.vue';
 
 const MAX_VISIBLE_PARTICIPANTS = 5;
 
@@ -112,8 +112,8 @@ watch(
           title="Get invite"
           @click="handleShare"
         >
-          <Check v-if="copied" class="text-primary" />
-          <Share2 v-else />
+          <PxIcon name="check" v-if="copied" class="text-primary" />
+          <PxIcon name="share-2" v-else />
         </PxButton>
         <PxButton
           frame="ghostbutton"
@@ -121,15 +121,15 @@ watch(
           title="Get relay invite (for a blabber-root server - never carries this space's decryption key)"
           @click="handleShareRelay"
         >
-          <Check v-if="relayCopied" class="text-primary" />
-          <Server v-else />
+          <PxIcon name="check" v-if="relayCopied" class="text-primary" />
+          <PxIcon name="server" v-else />
         </PxButton>
         <PxButton
           frame="ghostbutton"
           class="text-muted-foreground hover:text-destructive"
           @click="confirmLeaveOpen = true"
         >
-          <LogOut />
+          <PxIcon name="log-out" />
         </PxButton>
       </div>
     </div>
@@ -143,7 +143,7 @@ watch(
           title="Create room"
           @click="createRoomOpen = true"
         >
-          <Plus />
+          <PxIcon name="plus" />
         </PxButton>
       </div>
 
@@ -157,7 +157,7 @@ watch(
           :selected="room.id === activeRoomId"
           @click="openRoom(room.id)"
         >
-          <Hash />
+          <PxIcon name="hash" />
           <span class="truncate">{{ room.name }}</span>
           <span
             v-if="store.isRoomUnread(room.id)"
@@ -178,7 +178,7 @@ watch(
           title="Create channel"
           @click="createChannelOpen = true"
         >
-          <Plus />
+          <PxIcon name="plus" />
         </PxButton>
       </div>
 
@@ -189,7 +189,7 @@ watch(
             class="w-full justify-start font-normal text-muted-foreground hover:text-foreground"
             @click="joinChannel(channel.id)"
           >
-            <Volume2 />
+            <PxIcon name="volume-2" />
             <span class="truncate">{{ channel.name }}</span>
           </PxButton>
 

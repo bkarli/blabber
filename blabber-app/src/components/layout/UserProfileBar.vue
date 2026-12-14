@@ -3,8 +3,8 @@ import { ref } from 'vue';
 import { useAuthStore } from '@/stores/auth';
 import PxButton from '@/components/pixel/PxButton.vue';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
-import { Settings } from 'lucide-vue-next';
 import IdentitySettingsDrawer from '@/components/settings/IdentitySettingsDrawer.vue';
+import PxIcon from '@/components/pixel/PxIcon.vue';
 
 const auth = useAuthStore();
 const settingsOpen = ref(false);
@@ -20,7 +20,7 @@ const settingsOpen = ref(false);
       <p class="truncate text-xs text-muted-foreground">Online</p>
     </div>
     <PxButton frame="ghostbutton" class="text-muted-foreground hover:text-foreground" @click="settingsOpen = true">
-      <Settings />
+      <PxIcon name="settings" />
     </PxButton>
   </div>
 
