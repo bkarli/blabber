@@ -47,4 +47,11 @@ pub enum AppEvent {
         space_id: Uuid,
         endpoint_id: String,
     },
+    SpaceAdded { // a space created, joined or loaded into node
+        space_id: Uuid,
+        space_name: String,
+    },
+    SpaceRemoved { // node left a space
+        space_id: Uuid,
+    },
 }

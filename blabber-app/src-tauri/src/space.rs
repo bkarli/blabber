@@ -1,9 +1,9 @@
 use tauri::State;
 use serde::Serialize;
-use crate::AppState;
+use crate::{require_node, AppState};
 use crate::result_ext::ResultExt;
 use blabber_core::invite::Invite;
-use blabber_core::space::Member;
+use blabber_core::space::{Member, Space};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -11,6 +11,15 @@ use zeroize::Zeroizing;
 pub struct SpaceInfo {
     pub id: String,
     pub name: String,
+}
+
+impl From<&Space> for SpaceInfo {
+    fn from(space: &Space) -> Self {
+        Self {
+            id: space.id().to_string(),
+            name: space.name().to_string(),
+        }
+    }
 }
 
 #[tauri::command]
@@ -24,39 +33,26 @@ pub async fn create_server(
     }
 
     let node_guard = state.node.lock().await;
-    let node = node_guard.as_ref().ok_or("Node not started yet... please log in first")?;
+    let node = require_node(&node_guard)?;
 
     let space = node.create_space(name).await.stringify_err()?;
-
     node.persist_space(&space).await.stringify_err()?;
 
-    let info = SpaceInfo {
-        id: space.id().to_string(),
-        name: space.name().to_string(),
-    };
-    state.spaces.lock().await.push(space);
-
-    Ok(info)
+    Ok(SpaceInfo::from(&space))
 }
 
 #[tauri::command]
 pub async fn get_invite(
     state: State<'_, AppState>,
-    space_id: String,
+    space_id: Uuid,
 ) -> Result<String, String> {
-    let spaces = state.spaces.lock().await;
+    let node_guard = state.node.lock().await;
+    let space = require_node(&node_guard)?.space(space_id).stringify_err()?;
 
-    let space = spaces
-        .iter()
-        .find(|space| space.id().to_string() == space_id)
-        .ok_or("Space not found")?;
-
-    let invite = space
+    space
         .create_invite()
         .await
-        .stringify_err()?;
-
-    invite
+        .stringify_err()?
         .serialize_invite()
         .stringify_err()
 }
@@ -64,34 +60,26 @@ pub async fn get_invite(
 #[tauri::command]
 pub async fn get_relay_invite(
     state: State<'_, AppState>,
-    space_id: String,
+    space_id: Uuid,
 ) -> Result<String, String> {
-    let spaces = state.spaces.lock().await;
+    let node_guard = state.node.lock().await;
+    let space = require_node(&node_guard)?.space(space_id).stringify_err()?;
 
-    let space = spaces
-        .iter()
-        .find(|space| space.id().to_string() == space_id)
-        .ok_or("Space not found")?;
-
-    let invite = space
+    space
         .create_relay_invite()
         .await
-        .stringify_err()?;
-
-    invite
+        .stringify_err()?
         .serialize_invite()
         .stringify_err()
 }
 
 #[tauri::command]
 pub async fn list_servers(state: State<'_, AppState>) -> Result<Vec<SpaceInfo>, String> {
-    let spaces = state.spaces.lock().await;
-    Ok(spaces
+    let node_guard = state.node.lock().await;
+    Ok(require_node(&node_guard)?
+        .spaces()
         .iter()
-        .map(|space| SpaceInfo {
-            id: space.id().to_string(),
-            name: space.name().to_string(),
-        })
+        .map(SpaceInfo::from)
         .collect())
 }
 
@@ -108,8 +96,9 @@ pub async fn join_space(
     let invite = Invite::deserialize_invite(ticket.to_string()).stringify_err()?;
 
     let node_guard = state.node.lock().await;
-    let node = node_guard.as_ref().ok_or("Node not started yet... please log in first")?;
+    let node = require_node(&node_guard)?;
 
+    // returns the existing space if this node already joined it
     let space = node.join_space(invite).await.stringify_err()?;
 
     node.persist_space(&space).await.stringify_err()?;
@@ -126,43 +115,31 @@ pub async fn join_space(
         .await
         .stringify_err()?;
 
-    let info = SpaceInfo {
-        id: space.id().to_string(),
-        name: space.name().to_string(),
-    };
-    state.spaces.lock().await.push(space);
-    Ok(info)
+    Ok(SpaceInfo::from(&space))
 }
 
 #[tauri::command]
 pub async fn leave_space(
     state: State<'_, AppState>,
-    space_id: String,
+    space_id: Uuid,
 ) -> Result<(), String> {
-    let space_uuid = space_id.parse::<Uuid>().stringify_err()?;
-
     let node_guard = state.node.lock().await;
-    let node = node_guard.as_ref().ok_or("Node not started yet... please log in first")?;
+    let node = require_node(&node_guard)?;
 
     // end a call in this space while the space still exists to publish the departure
-    if crate::call_room::active_call_in_space(&state, node, space_uuid) {
+    if crate::call_room::active_call_in_space(&state, node, space_id) {
         crate::call_room::hang_up_active_call(&state, node).await;
     }
 
-    node.leave_space(space_uuid).await.stringify_err()?;
-
-    state.spaces.lock().await.retain(|space| space.id() != space_uuid);
-    Ok(())
+    node.leave_space(space_id).await.stringify_err()
 }
 
 #[tauri::command]
-pub async fn list_members(state: State<'_, AppState>, space_id: String) -> Result<Vec<Member>, String> {
-    let space_uuid = space_id.parse::<Uuid>().stringify_err()?;
+pub async fn list_members(state: State<'_, AppState>, space_id: Uuid) -> Result<Vec<Member>, String> {
     let node_guard = state.node.lock().await;
-    let node = node_guard.as_ref().ok_or("Node not started yet")?;
+    let node = require_node(&node_guard)?;
     let blobs = node.blobs.as_ref().ok_or("Blobs not ready")?;
-    let spaces = state.spaces.lock().await;
-    let space = spaces.iter().find(|space| space.id() == space_uuid).ok_or("space not found")?;
+    let space = node.space(space_id).stringify_err()?;
     space.list_members(blobs).await.stringify_err()
 }
 
@@ -201,15 +178,13 @@ async fn classify_connection(endpoint: &iroh::Endpoint, id: iroh::EndpointId) ->
 #[tauri::command]
 pub async fn list_connection_types(
     state: State<'_, AppState>,
-    space_id: String,
+    space_id: Uuid,
 ) -> Result<std::collections::HashMap<String, ConnectionKind>, String> {
-    let space_uuid = space_id.parse::<Uuid>().stringify_err()?;
     let node_guard = state.node.lock().await;
-    let node = node_guard.as_ref().ok_or("Node not started yet")?;
+    let node = require_node(&node_guard)?;
     let endpoint = node.endpoint.as_ref().ok_or("Endpoint not ready")?;
     let blobs = node.blobs.as_ref().ok_or("Blobs not ready")?;
-    let spaces = state.spaces.lock().await;
-    let space = spaces.iter().find(|space| space.id() == space_uuid).ok_or("space not found")?;
+    let space = node.space(space_id).stringify_err()?;
     let members = space.list_members(blobs).await.stringify_err()?;
 
     let mut result = std::collections::HashMap::new();

@@ -25,6 +25,7 @@ pub use events::AppEvent;
 pub mod call_rooms;
 pub mod room;
 pub mod storage;
+pub mod registry;
 
 pub use identity::Identity;
 pub use node::Node;

@@ -576,7 +576,7 @@ async fn full_component_state_audit_after_complex_flow() -> Result<()> {
     );
 
     // component: node-level space bookkeeping
-    assert_eq!(node_b.spaces.lock().await.len(), 1, "B's node should track exactly one space");
+    assert_eq!(node_b.spaces().len(), 1, "B's node should track exactly one space");
 
     // component: room names, both present, no extras
     let room_names: std::collections::HashSet<String> =

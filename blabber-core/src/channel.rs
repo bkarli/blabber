@@ -9,7 +9,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use crate::sound::{MixSource, SoundHandler, VoiceHandle};
-use crate::space::Space;
+use crate::registry::SpaceRegistry;
 use crate::voice_codec::{VoiceDecoder, VoiceEncoder, FRAME_SAMPLES, SEQ_HEADER_LEN};
 
 /// ALPN mesh call rooms use to dial each other for the group-call audio mesh.
@@ -474,7 +474,7 @@ pub struct CallRoomProtocol {
     active_rooms: ActiveCallRooms, //check if in the room that is being dialed for
     room_spaces: RoomSpaceMap, //to resolve room_id into space_id to correclty create the resulting event.
     events: broadcast::Sender<crate::events::AppEvent>, // for publishing newcallparticipant event
-    spaces: Arc<tokio::sync::Mutex<Vec<Space>>>, // node's spaces, to check the dialer is a member
+    spaces: SpaceRegistry, // node's spaces, to check the dialer is a member
     blobs: FsStore, // to read member records straight from the members doc
 }
 
@@ -483,7 +483,7 @@ impl CallRoomProtocol {
         active_rooms: ActiveCallRooms,
         room_spaces: RoomSpaceMap,
         events: broadcast::Sender<crate::events::AppEvent>,
-        spaces: Arc<tokio::sync::Mutex<Vec<Space>>>,
+        spaces: SpaceRegistry,
         blobs: FsStore,
     ) -> Self {
         Self { active_rooms, room_spaces, events, spaces, blobs }
@@ -493,12 +493,8 @@ impl CallRoomProtocol {
     /// doc directly, not `member_cache`: the cache can permanently miss records
     /// that synced between its initial seed and its live subscription.
     async fn is_space_member(&self, space_id: Uuid, endpoint_id: &str) -> bool {
-        let space = {
-            let spaces = self.spaces.lock().await;
-            match spaces.iter().find(|space| space.id() == space_id) {
-                Some(space) => space.clone(),
-                None => return false,
-            }
+        let Some(space) = self.spaces.find(space_id) else {
+            return false;
         };
         let Ok(members) = space.list_members(&self.blobs).await else {
             return false;
