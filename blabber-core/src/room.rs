@@ -11,7 +11,7 @@ use uuid::Uuid;
 use serde::{Serialize, Deserialize};
 use zeroize::Zeroizing;
 
-use crate::{crypto, events::AppEvent};
+use crate::{crypto, events::AppEvent, sealed_doc::SealedDoc};
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Message {
@@ -38,41 +38,41 @@ pub enum MessageContent {
 }
 
 #[derive(Clone)]
+struct Sealed {
+    messages: SealedDoc,
+    media: SealedDoc,
+}
+
+#[derive(Clone)]
 pub struct Room {
     pub id: Uuid,
     pub name: String,
+
     pub messages: Doc,
     pub media: Doc,
-
     pub cache: Arc<Mutex<Vec<Message>>>,
-    /// `None` for a blind relay
-    key: Option<Arc<Zeroizing<[u8; 32]>>>,
-    pending: Arc<Mutex<HashMap<iroh_blobs::Hash, Entry>>>,
+    
+    // None for blind relay
+    sealed: Option<Sealed>,
 }
 
 impl Room {
     pub async fn new(
         docs: &Docs,
+        blobs: FsStore,
         name: impl Into<String>,
         key: Option<Arc<Zeroizing<[u8; 32]>>>
     )-> Result<Self> {
         let messages = docs.create().await?;
         let media = docs.create().await?;
 
-        Ok(Self {
-            id: Uuid::new_v4(),
-            name: name.into(),
-            messages,
-            media,
-            cache: Arc::new(Mutex::new(Vec::new())),
-            key,
-            pending: Arc::new(Mutex::new(HashMap::new()))
-        })
+        Ok(Self::assemble(Uuid::new_v4(), name.into(), messages, media, blobs, key))
     }
 
     /// Attach to a room another peer already created, via its shared doc tickets.
     pub async fn from_ticket(
         docs: &Docs,
+        blobs: FsStore,
         id: Uuid,
         name: impl Into<String>,
         ticket: DocTicket,
@@ -81,15 +81,37 @@ impl Room {
     ) -> Result<Self> {
         let messages = docs.import(ticket).await?;
         let media = docs.import(media_ticket).await?;
-        Ok(Self {
+        Ok(Self::assemble(id, name.into(), messages, media, blobs, key))
+    }
+
+    /// Create a sealed component only if there is a key provided 
+    fn assemble(id: Uuid,
+        name: String,
+        messages: Doc,
+        media: Doc,
+        blobs: FsStore,
+        key: Option<Arc<Zeroizing<[u8; 32]>>>,
+    ) -> Self {
+        let sealed = key.map(|key| Sealed{
+            messages: SealedDoc::new(messages.clone(), key.clone(), blobs.clone(), id.clone()),
+            media: SealedDoc::new(media.clone(), key, blobs, id)
+        });
+
+        Self {
             id,
-            name: name.into(),
+            name,
             messages,
             media,
-            cache: Arc::new(Mutex::new(Vec::new())),
-            key,
-            pending: Arc::new(Mutex::new(HashMap::new()))
-        })
+            cache: Default::default(),
+            sealed,
+
+        }
+    }
+    
+    /// return the sealed component if there is None
+    /// then youre a blind relay
+    fn sealed(&self) -> Result<&Sealed> {
+        self.sealed.as_ref().context("No room key (blind relay)")
     }
 
     /// the write path for all message sent in the room. Adds the metadata to the message.
@@ -98,10 +120,7 @@ impl Room {
         author: AuthorId,
         content: MessageContent
     ) -> Result<()> {
-        let key = self
-            .key
-            .as_ref()
-            .context("cannot send a message: no decryption key (blind relay?)")?;
+        let sealed = self.sealed()?;
 
         let sent_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -117,10 +136,7 @@ impl Room {
         // opaque doc key: timestamp/author only live inside the encrypted payload
         let doc_key = format!("msg/{}", Uuid::new_v4());
         let plaintext = Zeroizing::new(postcard::to_allocvec(&message)?);
-        let value = crypto::encrypt(key, &plaintext, self.id.as_bytes())?;
-        self.messages.set_bytes(author, doc_key.into_bytes(), value).await?;
-
-        Ok(())
+        sealed.messages.put(author, doc_key, &plaintext).await
     }
 
     /// wrapper to give plaintext messages better signature.
@@ -144,15 +160,11 @@ impl Room {
         author: AuthorId,
         data: &[u8],
     ) -> Result<String> {
-        let key = self
-            .key
-            .as_ref()
-            .context("cannot store media: no encryption key (blind relay?)")?;
+        let sealed = self.sealed()?;
 
         let media_key = format!("media/{}", Uuid::new_v4());
-        let encrypted = crypto::encrypt(key, data, self.id.as_bytes())?;
+        sealed.media.put(author, media_key.clone(), data).await?;
 
-        self.media.set_bytes(author, media_key.clone().into_bytes(), encrypted).await?;
         Ok(media_key)
     }
 
@@ -199,192 +211,69 @@ impl Room {
     pub async fn get_media(
         &self,
         media_key: &str,
-        blobs: FsStore,
     ) -> Result<Option<Vec<u8>>> {
-        let Some(key) = self.key.as_ref() else {
-            return Ok(None);
-        };
-
-        let Some(entry) = self
-            .media
-            .get_one(Query::single_latest_per_key().key_exact(media_key))
-            .await?
-        else {
-            return Ok(None);
-        };
-
-        let Ok(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await else {
-            return Ok(None);
-        };
-
-        let Ok(plaintext) = crypto::decrypt(key, &bytes, self.id.as_bytes()) else {
-            return Ok(None);
-        };
-
-        Ok(Some(plaintext.to_vec()))
+        let Some(sealed) = &self.sealed else { return Ok(None)};
+        let media = sealed.media.get_exact(media_key).await?;
+        Ok(media.map(|(_,plaintext)| plaintext.to_vec()))
     }
 
-    /// Decrypts and decodes a stored message, iterate over untrusted/partially-synced doc entries and treat
-    /// a bad one as simply absent.
-    fn decode_message(key: &[u8; 32], aad: &[u8], ciphertext: &[u8]) -> Option<Message> {
-        let plaintext = crypto::decrypt(key, ciphertext, aad).ok()?;
-        postcard::from_bytes(&plaintext).ok()
+    /// decode message and return the decoded variant if the author matches
+    fn decode_verified(entry: &Entry, plaintext: &[u8]) -> Option<Message> {
+        let message: Message = postcard::from_bytes(plaintext).ok()?;
+        (message.author == entry.author().to_string()).then_some(message)
     }
 
-    /// The payload's self-reported author must match the entry's signer.
-    fn is_signed_by_author(message: &Message, entry: &Entry) -> bool {
-        message.author == entry.author().to_string()
-    }
 
     /// returns all the messages in a specific room in no defined order.
-    pub async fn list_messages(&self, blobs: FsStore) -> Result<Vec<Message>> {
-        // a blind relay has no key, so it never learns message content
-        let Some(key) = self.key.as_ref() else {
-            return Ok(Vec::new());
-        };
+    pub async fn list_messages(&self) -> Result<Vec<Message>> {
+        let Some(sealed) = &self.sealed else { return Ok(Vec::new()) };
+        let entries = sealed.messages.get_all("msg/").await?;
+        Ok(entries
+            .iter()
+            .filter_map(|(entry, plaintext)| Self::decode_verified(entry, plaintext))
+            .collect()
+        )
 
-        let entries = self
-            .messages
-            .get_many(Query::single_latest_per_key().key_prefix("msg/"))
-            .await?;
-
-        let mut entries = std::pin::pin!(entries);
-        let mut messages = Vec::new();
-
-        while let Some(entry) = entries.next().await {
-            let entry = entry?;
-            let Ok(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await else { continue };
-            let Some(message) = Self::decode_message(key, self.id.as_bytes(), &bytes) else { continue };
-            if !Self::is_signed_by_author(&message, &entry) {
-                continue;
-            }
-            messages.push(message);
-        }
-        Ok(messages)
     }
 
     /// fetches a specific doc entry
     pub async fn get_exact_message(
         &self,
-        doc_key: impl Into<String>,
-        blobs: FsStore,
+        doc_key: &str, 
     ) -> Result<Option<Message>> {
-        let Some(key) = self.key.as_ref() else {
-            return Ok(None);
-        };
-
-        let Some(entry) = self
-            .messages
-            .get_one(Query::single_latest_per_key().key_exact(doc_key.into()))
-            .await?
-        else {
-            return Ok(None);
-        };
-
-        let Ok(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await else {
-            return Ok(None);
-        };
-
-        Ok(Self::decode_message(key, self.id.as_bytes(), &bytes)
-            .filter(|message| Self::is_signed_by_author(message, &entry)))
+        let Some(sealed) =  &self.sealed else { return Ok(None) };
+        let found = sealed.messages.get_exact(doc_key).await?;
+        Ok(found.and_then(|(entry,plaintext)| Self::decode_verified(&entry, &plaintext)))
     }
 
-    /// the live sync entry handler. Turns incoming iroh-docs entry into cached Message and UI event.
-    async fn try_apply_entry(
-        cache: &Arc<Mutex<Vec<Message>>>,
-        entry: &Entry,
-        blobs: &FsStore,
-        events: &broadcast::Sender<AppEvent>,
-        space_id: Uuid,
-        room_id: Uuid,
-        key: Option<Arc<Zeroizing<[u8; 32]>>>,
-    ) -> bool {
-        // only msg/ entries are messages, same prefix list_messages scans
-        let Ok(doc_key) = std::str::from_utf8(entry.key()) else { return true };
-        if !doc_key.starts_with("msg/") {
-            return true;
-        }
-        let Some(key) = key else { return false };
-        let Ok(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await else { return false };
-        let Some(message) = Self::decode_message(&key, room_id.as_bytes(), &bytes) else { return false };
-        // forged attribution: nothing to retry, drop it rather than parking it in pending
-        if !Self::is_signed_by_author(&message, entry) {
-            return true;
-        }
-
-        /// on success: lock shared cache and push a message clone then send original into appevent newmessage payload
-        /// over the broadcast channel. Value has to end up in two places: cache and the event.
-        /// constructing an event takes ownership of anything passed to it.
-        cache.lock().await.push(message.clone());
-        let _ = events.send(AppEvent::NewMessage { space_id, room_id, message });
-        true
-    }
-
-    /// Decider for raw live events if a try_apply_entry is needed. Maintains the "pending" map for the retry mechanism.
-    async fn apply_event(
-        cache: Arc<Mutex<Vec<Message>>>,
-        pending: Arc<Mutex<HashMap<iroh_blobs::Hash, Entry>>>,
-        event: LiveEvent,
-        blobs: &FsStore,
-        events: &broadcast::Sender<AppEvent>,
-        space_id: Uuid,
-        room_id: Uuid,
-        key: Option<Arc<Zeroizing<[u8; 32]>>>,
-    ) {
-        match event {
-            LiveEvent::InsertRemote { entry, .. } | LiveEvent::InsertLocal { entry, .. } => {
-                let applied = Self::try_apply_entry(&cache, &entry, blobs, events, space_id, room_id, key).await;
-                if !applied {
-                    pending.lock().await.insert(entry.content_hash(), entry);
-                }
-            }
-            LiveEvent::ContentReady { hash } => {
-                if let Some(entry) = pending.lock().await.remove(&hash) {
-                    Self::try_apply_entry(&cache, &entry, blobs, events, space_id, room_id, key).await;
-                }
-            }
-            _ => {}
-        }
-    }
 
     /// starts self.cache with a bulk read and sets up live sync for calling apply_event or try_apply_entry as long as room exists.
     pub async fn watch(
         &self,
         events: broadcast::Sender<AppEvent>,
-        blobs: FsStore,
         label: impl Into<String>,
         space_id: Uuid,
-    ) -> Result<JoinHandle<()>> {
-        let existing = self.list_messages(blobs.clone()).await?;
-        *self.cache.lock().await = existing;
+    ) -> Result<Option<JoinHandle<()>>> {
+        let Some(sealed) = &self.sealed else { return Ok(None) };
 
-        let doc = self.messages.clone();
+        *self.cache.lock().await = self.list_messages().await?;
+
         let cache = self.cache.clone();
-        let pending = self.pending.clone();
         let label = label.into();
         let room_id = self.id;
-        let key = self.key.clone();
-
-        let handle = crate::node::watch_doc(doc, label, move |event| {
-            let cache = cache.clone();
-            let pending = pending.clone();
-            let blobs = blobs.clone();
-            let events = events.clone();
-            let key = key.clone();
-
-            // every invocation is self-contained unit of work wit nothing to hand back.
-            async move {
-                Room::apply_event(
-                    cache,
-                    pending,
-                    event,
-                    &blobs,
-                    &events,
-                    space_id,
-                    room_id,
-                    key).await;
-            }
-        }).await?;
-        Ok(handle)
+        
+        let handle = sealed
+            .messages
+            .watch(label, "msg/", move |entry, plaintext| {
+                let cache = cache.clone();
+                let events = events.clone();
+                async move {
+                    let Some(message) = Room::decode_verified(&entry, &plaintext) else { return };
+                    cache.lock().await.push(message.clone());
+                    let _ = events.send(AppEvent::NewMessage { space_id, room_id, message });
+                }
+            })
+            .await?;
+        Ok(Some(handle))
     }
 }

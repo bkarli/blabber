@@ -113,7 +113,7 @@ impl Space {
         endpoint_id: String,
         display_name: String,
         name: impl Into<String>
-        ) -> Result<Self> {
+    ) -> Result<Self> {
         let info = docs.create().await?;
         let members = docs.create().await?;
 
@@ -356,7 +356,7 @@ impl Space {
         // including another relay.
         members.extend(
             self.collect_member_entries(blobs, "relay/", |bytes| postcard::from_bytes(bytes).ok())
-                .await?,
+            .await?,
         );
 
         Ok(members)
@@ -411,7 +411,9 @@ impl Space {
             .context("cannot create a room without space key (blind relay?)")?;
 
         let name = name.into();
-        let room = Room::new(&self.docs, name.clone(), Some(space_key.clone())).await?;
+
+        let blobs = node.blobs.clone().context("blobs not created yet")?;
+        let room = Room::new(&self.docs, blobs, name.clone(), Some(space_key.clone())).await?;
 
         let messages_ticket = room.messages.share(ShareMode::Write, AddrInfoOptions::RelayAndAddresses).await?;
         let media_ticket = room.media.share(ShareMode::Write, AddrInfoOptions::RelayAndAddresses).await?;
@@ -442,10 +444,10 @@ impl Space {
 
         self.rooms.lock().await.push(room.clone());
 
-        let blobs = node.blobs.clone().context("blobs not created yet")?;
-
         let label = format!("{}/{}", self.name, room.name);
-        room.watch(node.events.clone(), blobs, label, self.id).await?;
+        if let Some(handle) = room.watch(node.events.clone(), label, self.id).await? {
+            self.watch_handles.lock().await.push(handle);
+        }
 
         let _ = node.events.send(events::AppEvent::NewRoom {
             space_id: self.id,
@@ -490,7 +492,8 @@ impl Space {
 
         let blobs = node.blobs.clone().context("blobs not created yet")?;
         let label = format!("{}/call/{}", self.name, room.name);
-        room.watch(node.events.clone(), blobs, label, self.id).await?;
+        let handle = room.watch(node.events.clone(), blobs, label, self.id).await?;
+        self.watch_handles.lock().await.push(handle);
 
         Ok(room)
     }
@@ -530,7 +533,16 @@ impl Space {
                     if !self.is_known_room(record.id).await {
                         let messages_ticket = DocTicket::from_str(&record.messages_ticket)?;
                         let media_ticket = DocTicket::from_str(&record.media_ticket)?;
-                        let room = Room::from_ticket(&self.docs, record.id, record.name, messages_ticket, media_ticket, Some(space_key.clone())).await?;
+                        let room = Room::from_ticket(
+                            &self.docs,
+                            blobs.clone(),
+                            record.id,
+                            record.name,
+                            messages_ticket,
+                            media_ticket,
+                            Some(space_key.clone()),
+                        )
+                        .await?;
                         self.rooms.lock().await.push(room);
                     }
                 }
@@ -557,7 +569,16 @@ impl Space {
                         let messages_ticket = DocTicket::from_str(&record.messages_ticket)?;
                         let media_ticket = DocTicket::from_str(&record.media_ticket)?;
                         // relay never learns the real name; the id stands in
-                        let room = Room::from_ticket(&self.docs, record.id, record.id.to_string(), messages_ticket, media_ticket, None).await?;
+                        let room = Room::from_ticket(
+                            &self.docs,
+                            blobs.clone(),
+                            record.id,
+                            record.id.to_string(),
+                            messages_ticket,
+                            media_ticket,
+                            None,
+                        )
+                        .await?;
                         self.rooms.lock().await.push(room);
                     }
                 }
@@ -568,7 +589,9 @@ impl Space {
         let mut handles = Vec::new();
         for room in rooms.iter() {
             let label = format!("{}/{}", self.name, room.name);
-            handles.push(room.watch(node.events.clone(), blobs.clone(), label, self.id).await?);
+            if let Some(handle) = room.watch(node.events.clone(), label, self.id).await? {
+                handles.push(handle);
+            }
         }
         Ok(handles)
     }
@@ -719,56 +742,113 @@ impl Space {
                 let Ok(key) = std::str::from_utf8(entry.key()) else { return false };
 
                 if key.starts_with("room/") {
+                    // blind relay: it can never read this, so there's nothing to retry
                     let Some(space_key) = self.key.as_ref() else { return true };
-                    let Ok(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await else { return false };
-                    let Ok(plaintext) = crypto::decrypt(space_key, &bytes, self.id.as_bytes()) else { return false };
-                    let Ok(record) = postcard::from_bytes::<RoomRecord>(&plaintext) else { return false };
 
-                    if !self.is_known_room(record.id).await {
-                        if let Ok(messages_ticket) = DocTicket::from_str(&record.messages_ticket) {
-                            let Ok(media_ticket) = DocTicket::from_str(&record.media_ticket) else {
-                                return false;
-                            };
-                            if let Ok(room) = Room::from_ticket(&self.docs, record.id, record.name.clone(), messages_ticket, media_ticket, self.key.clone()).await {
-                                self.rooms.lock().await.push(room.clone());
-                                let label = format!("{}/{}", self.name, room.name);
-                                match room.watch(events.clone(), blobs.clone(), label, space_id).await {
-                                    Ok(handle) => self.watch_handles.lock().await.push(handle),
-                                    Err(e) => eprintln!("failed to watch newly discovered room {}: {e:#}", room.id),
-                                }
-                                let _ = events.send(AppEvent::NewRoom {
-                                    space_id,
-                                    room_id: room.id,
-                                    room_name: room.name.clone(),
-                                });
-                            }
-                        }
+                    // content not synced yet: park it, ContentReady will retry
+                    let Ok(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await else { return false };
+
+                    // every failure from here on is permanent, so retrying won't help
+                    let Ok(plaintext) = crypto::decrypt(space_key, &bytes, self.id.as_bytes()) else { return true };
+                    let Ok(record) = postcard::from_bytes::<RoomRecord>(&plaintext) else { return true };
+
+                    if self.is_known_room(record.id).await {
+                        return true;
                     }
+
+                    let (Ok(messages_ticket), Ok(media_ticket)) = (
+                        DocTicket::from_str(&record.messages_ticket),
+                        DocTicket::from_str(&record.media_ticket),
+                    ) else {
+                        eprintln!("room {} has an invalid ticket", record.id);
+                        return true;
+                    };
+
+                    let room = match Room::from_ticket(
+                        &self.docs,
+                        blobs.clone(),
+                        record.id,
+                        record.name,
+                        messages_ticket,
+                        media_ticket,
+                        self.key.clone(),
+                    )
+                    .await
+                    {
+                        Ok(room) => room,
+                        Err(e) => {
+                            eprintln!("failed to import room {}: {e:#}", record.id);
+                            return true;
+                        }
+                    };
+
+                    self.rooms.lock().await.push(room.clone());
+
+                    let label = format!("{}/{}", self.name, room.name);
+                    match room.watch(events.clone(), label, space_id).await {
+                        Ok(Some(handle)) => self.watch_handles.lock().await.push(handle),
+                        Ok(None) => {} // no key: nothing to watch
+                        Err(e) => eprintln!("failed to watch newly discovered room {}: {e:#}", room.id),
+                    }
+
+                    let _ = events.send(AppEvent::NewRoom {
+                        space_id,
+                        room_id: room.id,
+                        room_name: room.name,
+                    });
                     return true;
                 }
 
                 if key.starts_with("room-relay/") {
-                    // this cleartext pointer exists only so a blind relay can import the room read only
+                    // this cleartext pointer exists only so a blind relay can import the room read-only
                     if self.key.is_some() {
                         return true;
                     }
-                    let Ok(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await else { return false };
-                    let Ok(record) = postcard::from_bytes::<RoomRelayRecord>(&bytes) else { return false };
 
-                    if !self.is_known_room(record.id).await {
-                        if let Ok(messages_ticket) = DocTicket::from_str(&record.messages_ticket) {
-                            let Ok(media_ticket) = DocTicket::from_str(&record.media_ticket) else {
-                                return false;
-                            };
-                            if let Ok(room) = Room::from_ticket(&self.docs, record.id, record.id.to_string(), messages_ticket, media_ticket, None).await {
-                                self.rooms.lock().await.push(room.clone());
-                                let label = format!("{}/{}", self.name, room.name);
-                                match room.watch(events.clone(), blobs.clone(), label, space_id).await {
-                                    Ok(handle) => self.watch_handles.lock().await.push(handle),
-                                    Err(e) => eprintln!("failed to watch newly discovered room {}: {e:#}", room.id),
-                                }
-                            }
+                    // content not synced yet: park it, ContentReady will retry
+                    let Ok(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await else { return false };
+
+                    // every failure from here on is permanent, so retrying won't help
+                    let Ok(record) = postcard::from_bytes::<RoomRelayRecord>(&bytes) else { return true };
+
+                    if self.is_known_room(record.id).await {
+                        return true;
+                    }
+
+                    let (Ok(messages_ticket), Ok(media_ticket)) = (
+                        DocTicket::from_str(&record.messages_ticket),
+                        DocTicket::from_str(&record.media_ticket),
+                    ) else {
+                        eprintln!("relay room {} has an invalid ticket", record.id);
+                        return true;
+                    };
+
+                    // the relay never learns the real name; the id stands in
+                    let room = match Room::from_ticket(
+                        &self.docs,
+                        blobs.clone(),
+                        record.id,
+                        record.id.to_string(),
+                        messages_ticket,
+                        media_ticket,
+                        None,
+                    )
+                    .await
+                    {
+                        Ok(room) => room,
+                        Err(e) => {
+                            eprintln!("failed to import relay room {}: {e:#}", record.id);
+                            return true;
                         }
+                    };
+
+                    self.rooms.lock().await.push(room.clone());
+
+                    let label = format!("{}/{}", self.name, room.name);
+                    match room.watch(events.clone(), label, space_id).await {
+                        Ok(Some(handle)) => self.watch_handles.lock().await.push(handle),
+                        Ok(None) => {} // relay: no key, nothing to watch
+                        Err(e) => eprintln!("failed to watch newly discovered room {}: {e:#}", room.id),
                     }
                     return true;
                 }
@@ -880,7 +960,7 @@ impl Space {
         let events = node.events.clone();
         let space_id = self.id();
 
-        let handle = node.watch_doc(doc, label, move |event| {
+        let handle = crate::sealed_doc::watch_doc(doc, label, move |event| {
             let space = space.clone();
             let pending = pending.clone();
             let blobs = blobs.clone();
@@ -908,7 +988,7 @@ impl Space {
         let events = node.events.clone();
         let space_id = self.id();
 
-        let handle = node.watch_doc(doc, label, move |event| {
+        let handle = crate::sealed_doc::watch_doc(doc, label, move |event| {
             let space = space.clone();
             let pending = pending.clone();
             let blobs = blobs.clone();

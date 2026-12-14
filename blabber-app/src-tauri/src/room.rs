@@ -191,7 +191,7 @@ pub async fn get_media(
     let rooms = space.rooms.lock().await;
     let room = rooms.iter().find(|r| r.id == room_uuid).ok_or("Room not found")?;
 
-    let bytes = room.get_media(&media_key, blobs).await.stringify_err()?;
+    let bytes = room.get_media(&media_key).await.stringify_err()?;
     Ok(bytes.map(|b| base64_engine.encode(b)))
 }
 
@@ -212,7 +212,7 @@ pub async fn list_messages(
     let rooms = space.rooms.lock().await;
     let room = rooms.iter().find(|r| r.id == room_uuid).ok_or("Room not found")?;
 
-    room.list_messages(blobs).await.stringify_err()
+    room.list_messages().await.stringify_err()
 }
 
 #[tauri::command]

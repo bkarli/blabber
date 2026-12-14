@@ -2,6 +2,8 @@ pub mod identity;
 pub mod node;
 pub mod space;
 pub mod invite;
+pub mod sealed_doc;
+
 mod crypto;
 mod secret;
 pub mod events;
