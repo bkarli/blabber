@@ -51,7 +51,9 @@ export type AppEvent =
   | { type: 'NewCallParticipant'; space_id: string; room_id: string; endpoint_id: string }
   | { type: 'CallParticipantLeft'; space_id: string; room_id: string; endpoint_id: string }
   | { type: 'MemberOnline'; space_id: string; endpoint_id: string }
-  | { type: 'MemberOffline'; space_id: string; endpoint_id: string };
+  | { type: 'MemberOffline'; space_id: string; endpoint_id: string }
+  | { type: 'SpaceAdded'; space_id: string; space_name: string }
+  | { type: 'SpaceRemoved'; space_id: string };
 
 export const useAppStore = defineStore('app', {
   state: () => ({
@@ -144,6 +146,10 @@ export const useAppStore = defineStore('app', {
           this.handleMemberOnline(payload);
         } else if (payload.type === 'MemberOffline') {
           this.handleMemberOffline(payload);
+        } else if (payload.type === 'SpaceAdded') {
+          this.replaceOrAddSpace({ id: payload.space_id, name: payload.space_name });
+        } else if (payload.type === 'SpaceRemoved') {
+          this.removeSpace(payload.space_id);
         }
       });
     },
@@ -247,21 +253,33 @@ export const useAppStore = defineStore('app', {
       }
     },
 
-    async createSpace(name: string) {
-      const info = await invoke<SpaceInfo>('create_server', { name });
-      const alreadyExists = this.spaces.some((s) => s.id === info.id);
-      if (!alreadyExists) {
+    // The space list is the same as the node registry. SpaceAdded/SpaceRemoved
+    // events and the command results both make the same update.
+    replaceOrAddSpace(info: SpaceInfo) {
+      const index = this.spaces.findIndex((s) => s.id === info.id);
+      if (index >= 0) {
+        this.spaces[index] = info;
+      } else {
         this.spaces.push(info);
       }
+    },
+
+    removeSpace(spaceId: string) {
+      this.spaces = this.spaces.filter((s) => s.id !== spaceId);
+      delete this.roomsBySpace[spaceId];
+      delete this.channelsBySpace[spaceId];
+      delete this.membersBySpace[spaceId];
+    },
+
+    async createSpace(name: string) {
+      const info = await invoke<SpaceInfo>('create_server', { name });
+      this.replaceOrAddSpace(info);
       return info;
     },
 
     async joinSpace(ticket: string) {
       const info = await invoke<SpaceInfo>('join_space', { ticket });
-      const alreadyExists = this.spaces.some((s) => s.id === info.id);
-      if (!alreadyExists) {
-        this.spaces.push(info);
-      }
+      this.replaceOrAddSpace(info);
       return info;
     },
 
@@ -271,10 +289,7 @@ export const useAppStore = defineStore('app', {
       if (this.activeCallSpaceId === spaceId) {
         this.resetCallState();
       }
-      this.spaces = this.spaces.filter((s) => s.id !== spaceId);
-      delete this.roomsBySpace[spaceId];
-      delete this.channelsBySpace[spaceId];
-      delete this.membersBySpace[spaceId];
+      this.removeSpace(spaceId);
     },
 
     async loadRooms(spaceId: string) {
@@ -307,7 +322,7 @@ export const useAppStore = defineStore('app', {
         await Promise.all(
           channels.map(async (channel) => {
             try {
-              const participants = await invoke<string[]>('list_call_participants', { roomId: channel.id });
+              const participants = await invoke<string[]>('list_call_participants', { spaceId, roomId: channel.id });
               const existing = this.participantsByRoom[channel.id] ?? [];
               this.participantsByRoom[channel.id] = Array.from(new Set([...existing, ...participants]));
             } catch (e) {
@@ -390,7 +405,7 @@ export const useAppStore = defineStore('app', {
       // failed switch leaves us in no call at all
       const switching = this.activeCallRoomId !== null;
       try {
-        await invoke<void>('join_call_room', { roomId });
+        await invoke<void>('join_call_room', { spaceId, roomId });
       } catch (e) {
         if (switching) this.resetCallState();
         throw e;
@@ -404,7 +419,7 @@ export const useAppStore = defineStore('app', {
       this.activeCallRoomId = roomId;
       this.activeCallSpaceId = spaceId;
       this.callViewMode = 'fullscreen';
-      const participants = await invoke<string[]>('list_call_participants', { roomId });
+      const participants = await invoke<string[]>('list_call_participants', { spaceId, roomId });
       // merge rather than replace: someone else's NewCallParticipant event
       // can land while this fetch is in flight, and a stale snapshot
       // resolving afterwards must not erase them - same race as

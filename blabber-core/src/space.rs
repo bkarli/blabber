@@ -498,6 +498,28 @@ impl Space {
         Ok(room)
     }
 
+    /// A text room of this space by id
+    pub async fn room(&self, room_id: Uuid) -> Result<Room> {
+        self.rooms
+            .lock()
+            .await
+            .iter()
+            .find(|room| room.id == room_id)
+            .cloned()
+            .with_context(|| format!("room {room_id} not found in space {}", self.id))
+    }
+
+    /// A call room of this space by id
+    pub async fn call_room(&self, room_id: Uuid) -> Result<CallRoom> {
+        self.call_rooms
+            .lock()
+            .await
+            .iter()
+            .find(|room| room.id == room_id)
+            .cloned()
+            .with_context(|| format!("call room {room_id} not found in space {}", self.id))
+    }
+
     async fn is_known_room(&self, id: Uuid) -> bool {
         self.rooms.lock().await.iter().any(|r| r.id == id)
     }
@@ -1013,6 +1035,12 @@ impl Space {
 
     pub fn author(&self) -> Option<AuthorId> {
         self.author
+    }
+
+    /// The author this node writes to the space with
+    pub fn writable_author(&self) -> Result<AuthorId> {
+        self.author
+            .context("this space has no writable author")
     }
 
     pub fn name(&self) -> &str {

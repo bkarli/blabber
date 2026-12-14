@@ -53,8 +53,8 @@ pub async fn delete_identity(
 }
 
 /// Tears down a session: hangs up the active call, stops the event bridge so
-/// nothing from this identity reaches the webview anymore, forgets its spaces
-/// and shuts the node down. Every path that ends or replaces a session goes
+/// nothing from this identity reaches the webview anymore, and shuts the node
+/// down (its spaces go with it). Every path that ends or replaces a session goes
 /// through here (logout, identity deletion, logging in again).
 async fn end_session(state: &AppState, node: Option<Node>) -> Result<(), String> {
     if let Some(node) = &node {
@@ -63,7 +63,6 @@ async fn end_session(state: &AppState, node: Option<Node>) -> Result<(), String>
     if let Some(bridge) = state.event_bridge.lock().unwrap().take() {
         bridge.abort();
     }
-    state.spaces.lock().await.clear();
     if let Some(node) = node {
         node.shutdown().await.stringify_err()?;
     }
@@ -100,18 +99,15 @@ async fn start_node_for_identity(
     }
 
     let bridge = crate::event_bridge::spawn_event_bridge(app.clone(), &node);
-    let loaded_spaces = match node.load_spaces().await.stringify_err() {
-        Ok(spaces) => spaces,
-        Err(e) => {
-            // don't leave a half-started node and its bridge running
-            bridge.abort();
-            if let Err(shutdown_error) = node.shutdown().await {
-                eprintln!("failed to shut down node after failed login: {shutdown_error:#}");
-            }
-            return Err(e);
+    // the node keeps the loaded spaces
+    if let Err(e) = node.load_spaces().await.stringify_err() {
+        // don't leave a half-started node and its bridge running
+        bridge.abort();
+        if let Err(shutdown_error) = node.shutdown().await {
+            eprintln!("failed to shut down node after failed login: {shutdown_error:#}");
         }
-    };
-    *state.spaces.lock().await = loaded_spaces;
+        return Err(e);
+    }
     *state.event_bridge.lock().unwrap() = Some(bridge);
     *node_slot = Some(node);
     Ok(())

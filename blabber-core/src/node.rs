@@ -10,13 +10,14 @@ use iroh_docs::engine::LiveEvent;
 use iroh_docs::{protocol::Docs, AuthorId, ALPN as DOCS_ALPN};
 use iroh_gossip::{Gossip, ALPN as GOSSIP_ALPN};
 use n0_future::StreamExt;
-use tokio::sync::{Mutex, broadcast};
+use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::events::AppEvent;
 use crate::invite::{Invite, RelayInvite};
+use crate::registry::SpaceRegistry;
 use crate::space::Space;
 use crate::storage::NodeStorage;
 use crate::Identity;
@@ -33,7 +34,7 @@ pub struct Node {
 
     // Node can produce App Events and GUI can subscribe to these events
     pub events: broadcast::Sender<AppEvent>,
-    pub spaces: Arc<Mutex<Vec<Space>>>,
+    spaces: SpaceRegistry,
     /// mesh call rooms this node is currently participating in, keyed by room id
     pub active_call_rooms: crate::channel::ActiveCallRooms,
     /// maps a call room id back to the space it belongs to, so an inbound
@@ -56,7 +57,7 @@ impl Node {
             blobs: None,
             docs: None,
             events,
-            spaces: Arc::new(Mutex::new(Vec::new())),
+            spaces: SpaceRegistry::default(),
             active_call_rooms: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             room_spaces: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             sound: Arc::new(crate::sound::SoundHandler::new()),
@@ -72,6 +73,25 @@ impl Node {
     
     pub fn storage(&self) -> Result<&NodeStorage> {
         self.storage.as_ref().context("storage not opened yet")
+    }
+
+    /// space by id
+    pub fn space(&self, space_id: Uuid) -> Result<Space> {
+        self.spaces.get(space_id)
+    }
+
+    /// Snapshot of all joined space.
+    pub fn spaces(&self) -> Vec<Space> {
+        self.spaces.list()
+    }
+
+    /// To add a space into the registry, every addition is added
+    fn add_space(&self, space: &Space) {
+        self.spaces.insert(space.clone());
+        let _ = self.events.send(AppEvent::SpaceAdded {
+            space_id: space.id(),
+            space_name: space.name().to_string(),
+        });
     }
 
     /// produces key used to encrypt persisted invite.txt files
@@ -199,12 +219,15 @@ impl Node {
         let space = Space::new(docs, space_id, author, endpoint_id, self.identity.display_name.clone(), name).await?;
         self.watch_space(&space, self.require_blobs()?.clone()).await?;
 
-        self.spaces.lock().await.push(space.clone());
+        self.add_space(&space);
         Ok(space)
     }
 
     /// same as create space but for loading one from an invite.
     pub async fn join_space(&self, invite: Invite) -> Result<Space> {
+        if let Some(existing) = self.spaces.find(invite.space_id) {
+            return Ok(existing);
+        }
         let docs = self.require_docs()?;
         let endpoint_id = self.require_endpoint()?.id().to_string();
         let author = self.space_author(invite.space_id).await?;
@@ -212,7 +235,7 @@ impl Node {
         let space = Space::from_invite(docs, invite, author, endpoint_id, self.identity.display_name.clone()).await?;
         self.watch_space(&space, self.require_blobs()?.clone()).await?;
 
-        self.spaces.lock().await.push(space.clone());
+        self.add_space(&space);
         Ok(space)
     }
 
@@ -220,6 +243,9 @@ impl Node {
     /// publish its own cleartext presence in the members doc so it shows
     /// up - clearly marked as a relay, never as a human - in the member list.
     pub async fn join_space_relay(&self, invite: RelayInvite) -> Result<Space> {
+        if let Some(existing) = self.spaces.find(invite.space_id) {
+            return Ok(existing);
+        }
         let docs = self.require_docs()?;
         let endpoint_id = self.require_endpoint()?.id().to_string();
         let author = self.space_author(invite.space_id).await?;
@@ -227,7 +253,7 @@ impl Node {
         let space = Space::from_relay_invite(docs, invite, author, endpoint_id, self.identity.display_name.clone()).await?;
         self.watch_space(&space, self.require_blobs()?.clone()).await?;
 
-        self.spaces.lock().await.push(space.clone());
+        self.add_space(&space);
         Ok(space)
     }
 
@@ -236,19 +262,13 @@ impl Node {
     /// document replicas, and delete the invite/meta directory so
     /// `load_spaces` won't load it on next launch.
     pub async fn leave_space(&self, space_id: Uuid) -> Result<()> {
-        let space = {
-            let mut spaces = self.spaces.lock().await;
-            let index = spaces
-                .iter()
-                .position(|space| space.id() == space_id)
-                .context("space not found")?;
-            spaces.remove(index)
-        };
+        let space = self
+            .spaces
+            .remove(space_id)
+            .with_context(|| format!("space {space_id} not found"))?;
+        let _ = self.events.send(AppEvent::SpaceRemoved { space_id });
 
-        let author = space
-            .author()
-            .context("this space has no writable author (blind relay?)")?;
-        space.leave(author).await?;
+        space.leave(space.writable_author()?).await?;
 
         self.storage()?.remove_space(space_id).await
     }
@@ -333,8 +353,9 @@ impl Node {
             spaces.push(space);
         }
 
-        // clone everything that has been found for different ownership. (one for main in blabber-root, and one for space itself)
-        self.spaces.lock().await.extend(spaces.clone());
+        for space in &spaces {
+            self.add_space(space);
+        }
         Ok(spaces)
     }
 
@@ -504,17 +525,10 @@ impl Node {
         });
 
         // the space may already be gone (left meanwhile)
-        let found = {
-            let spaces = self.spaces.lock().await;
-            match spaces.iter().find(|space| space.id() == space_id) {
-                Some(space) => {
-                    let room = space.call_rooms.lock().await.iter().find(|r| r.id == room_id).cloned();
-                    room.zip(space.author())
-                }
-                None => None,
-            }
+        let Some(space) = self.spaces.find(space_id) else {
+            return Ok(());
         };
-        if let Some((room, author)) = found {
+        if let (Ok(room), Some(author)) = (space.call_room(room_id).await, space.author()) {
             room.set_membership(author, my_id, false).await?;
         }
         Ok(())
@@ -642,8 +656,43 @@ mod tests {
 
         node.leave_space(space_id).await?;
 
-        let spaces = node.spaces.lock().await;
-        assert!(spaces.iter().all(|s| s.id() != space_id));
+        assert!(node.spaces().iter().all(|s| s.id() != space_id));
+        assert!(node.space(space_id).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn joining_a_known_space_is_idempotent_and_space_events_track_the_registry() -> Result<()> {
+        let identity = crate::identity::Identity::new("Alice");
+        let mut node = Node::new(identity);
+        let dir = tempdir().context("failed to create tempdir")?;
+        node.run(dir.path().to_path_buf()).await?;
+
+        let mut events = node.subscribe_events();
+        let space = node.create_space("Test Space").await?;
+        let space_id = space.id();
+
+        // joining the same space again hands back the registered one, no duplicate
+        let again = node.join_space(space.create_invite().await?).await?;
+        assert_eq!(again.id(), space_id);
+        assert_eq!(node.spaces().len(), 1);
+
+        node.leave_space(space_id).await?;
+
+        let mut added = 0;
+        let mut removed = 0;
+        while let Ok(event) = events.try_recv() {
+            match event {
+                AppEvent::SpaceAdded { space_id: id, ref space_name } if id == space_id => {
+                    assert_eq!(space_name, "Test Space");
+                    added += 1;
+                }
+                AppEvent::SpaceRemoved { space_id: id } if id == space_id => removed += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(added, 1, "create announces the space once; the idempotent join does not");
+        assert_eq!(removed, 1);
         Ok(())
     }
 }

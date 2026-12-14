@@ -67,10 +67,7 @@ async function handleCreate() {
   }
   creating.value = true;
   try {
-    const room = await store.createRoom(props.spaceId, roomName.value.trim(), {
-      isPrivate: isPrivate.value,
-      memberIds: isPrivate.value ? selectedMemberIds.value : [],
-    });
+    const room = await store.createRoom(props.spaceId, roomName.value.trim());
     reset();
     open.value = false;
     router.push({ name: 'room', params: { spaceId: props.spaceId, roomId: room.id } });

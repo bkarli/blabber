@@ -107,11 +107,9 @@ async fn join_new_invites(node: &Node, invites: &[String]) {
 async fn try_join_invite(node: &Node, ticket: &str) -> Result<()> {
     let invite = RelayInvite::deserialize_invite(ticket.trim().to_string())?;
 
-    {
-        let spaces = node.spaces.lock().await;
-        if spaces.iter().any(|space| space.id() == invite.space_id) {
-            return Ok(());
-        }
+    // joining is idempotent in core
+    if node.space(invite.space_id).is_ok() {
+        return Ok(());
     }
 
     let space = node.join_space_relay(invite).await?;

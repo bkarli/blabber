@@ -52,10 +52,7 @@ async function handleCreate() {
   }
   creating.value = true;
   try {
-    await store.createChannel(props.spaceId, channelName.value.trim(), {
-      isPrivate: isPrivate.value,
-      option: selectedOption.value,
-    });
+    await store.createChannel(props.spaceId, channelName.value.trim());
     reset();
     open.value = false;
   } catch (e) {
