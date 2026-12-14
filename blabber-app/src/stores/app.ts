@@ -53,7 +53,14 @@ export type AppEvent =
   | { type: 'MemberOnline'; space_id: string; endpoint_id: string }
   | { type: 'MemberOffline'; space_id: string; endpoint_id: string }
   | { type: 'SpaceAdded'; space_id: string; space_name: string }
-  | { type: 'SpaceRemoved'; space_id: string };
+  | { type: 'SpaceRemoved'; space_id: string }
+  | { type: 'CallStateChanged'; call: CallState | null };
+
+export interface CallState {
+  space_id: string;
+  room_id: string;
+  muted: boolean;
+}
 
 export const useAppStore = defineStore('app', {
   state: () => ({
@@ -66,14 +73,11 @@ export const useAppStore = defineStore('app', {
     messagesByRoom: {} as Record<string, Message[]>,
     activeRoomId: null as string | null,
     unreadRoomIds: {} as Record<string, boolean>,
-    activeCallRoomId: null as string | null,
-    activeCallSpaceId: null as string | null,
+    call: null as CallState | null,
     callViewMode: 'fullscreen' as 'fullscreen' | 'minimized',
-    callParticipants: [] as string[],
     participantsByRoom: {} as Record<string, string[]>,
     onlineEndpointsBySpace: {} as Record<string, string[]>,
     connectionTypesBySpace: {} as Record<string, Record<string, 'direct' | 'relayed' | 'unknown'>>,
-    isMuted: false,
     initialized: false,
   }),
 
@@ -84,6 +88,8 @@ export const useAppStore = defineStore('app', {
     messagesFor: (state) => (roomId: string) => state.messagesByRoom[roomId] ?? [],
     isRoomUnread: (state) => (roomId: string) => state.unreadRoomIds[roomId],
     participantsFor: (state) => (roomId: string) => state.participantsByRoom[roomId] ?? [],
+    callParticipants: (state) => (state.call ? state.participantsByRoom[state.call.room_id] ?? [] : []),
+    isMuted: (state) => state.call?.muted ?? false,
     isOnline: (state) => (spaceId: string, endpointId: string) =>
       (state.onlineEndpointsBySpace[spaceId] ?? []).includes(endpointId),
     connectionTypeFor: (state) => (spaceId: string, endpointId: string) =>
@@ -124,6 +130,12 @@ export const useAppStore = defineStore('app', {
         console.error('failed to load initial spaces', e);
       }
 
+      try {
+        this.call = await invoke<CallState | null>('current_call');
+      } catch (e) {
+        console.error('failed to load current call', e);
+      }
+
       unlistenAppEvents = await listen<AppEvent>('app-event', (event) => {
         const payload = event.payload;
         console.debug('[app-event]', payload);
@@ -150,6 +162,8 @@ export const useAppStore = defineStore('app', {
           this.replaceOrAddSpace({ id: payload.space_id, name: payload.space_name });
         } else if (payload.type === 'SpaceRemoved') {
           this.removeSpace(payload.space_id);
+        } else if (payload.type === 'CallStateChanged') {
+          this.call = payload.call;
         }
       });
     },
@@ -176,13 +190,6 @@ export const useAppStore = defineStore('app', {
     },
 
     handleNewCallParticipant({ room_id, endpoint_id }: { space_id: string; room_id: string; endpoint_id: string }) {
-      if (room_id === this.activeCallRoomId) {
-        if (!this.callParticipants.includes(endpoint_id)) {
-          this.callParticipants.push(endpoint_id);
-        }
-      }
-      // tracked per-room regardless of which call (if any) is currently open,
-      // so the sidebar can show live participants for every channel at once
       const roomParticipants = (this.participantsByRoom[room_id] ??= []);
       if (!roomParticipants.includes(endpoint_id)) {
         roomParticipants.push(endpoint_id);
@@ -190,12 +197,8 @@ export const useAppStore = defineStore('app', {
     },
 
     handleCallParticipantLeft({ room_id, endpoint_id }: { space_id: string; room_id: string; endpoint_id: string }) {
-      if (room_id === this.activeCallRoomId) {
-        this.callParticipants = this.callParticipants.filter((id) => id !== endpoint_id);
-        // our own leave already plays the sound from leaveCallRoom() directly
-        if (endpoint_id !== this.myEndpointId) {
-          useSoundEffectsStore().play('call-leave');
-        }
+      if (room_id === this.call?.room_id && endpoint_id !== this.myEndpointId) {
+        useSoundEffectsStore().play('call-leave');
       }
       if (this.participantsByRoom[room_id]) {
         this.participantsByRoom[room_id] = this.participantsByRoom[room_id].filter((id) => id !== endpoint_id);
@@ -285,10 +288,6 @@ export const useAppStore = defineStore('app', {
 
     async leaveSpace(spaceId: string) {
       await invoke<void>('leave_space', { spaceId });
-      // the backend hangs up a call in this space before leaving it
-      if (this.activeCallSpaceId === spaceId) {
-        this.resetCallState();
-      }
       this.removeSpace(spaceId);
     },
 
@@ -322,9 +321,7 @@ export const useAppStore = defineStore('app', {
         await Promise.all(
           channels.map(async (channel) => {
             try {
-              const participants = await invoke<string[]>('list_call_participants', { spaceId, roomId: channel.id });
-              const existing = this.participantsByRoom[channel.id] ?? [];
-              this.participantsByRoom[channel.id] = Array.from(new Set([...existing, ...participants]));
+              await this.loadParticipants(spaceId, channel.id);
             } catch (e) {
               console.log('failed to load participants for channel', channel.id, e);
             }
@@ -333,6 +330,12 @@ export const useAppStore = defineStore('app', {
       } catch (e) {
         console.log('failed to load channels', e);
       }
+    },
+
+    async loadParticipants(spaceId: string, roomId: string) {
+      const participants = await invoke<string[]>('list_call_participants', { spaceId, roomId });
+      const existing = this.participantsByRoom[roomId] ?? [];
+      this.participantsByRoom[roomId] = Array.from(new Set([...existing, ...participants]));
     },
 
     async createRoom(spaceId: string, name: string) {
@@ -396,42 +399,19 @@ export const useAppStore = defineStore('app', {
     },
 
     async joinCallRoom(spaceId: string, roomId: string) {
-      // already in this call, bring it back up
-      if (roomId === this.activeCallRoomId) {
+      if (this.call?.room_id === roomId) {
         this.expandCall();
         return;
       }
-      // the backend leaves the current call (if any) before joining, so a
-      // failed switch leaves us in no call at all
-      const switching = this.activeCallRoomId !== null;
-      try {
-        await invoke<void>('join_call_room', { spaceId, roomId });
-      } catch (e) {
-        if (switching) this.resetCallState();
-        throw e;
-      }
-      // reset first (clears any stale participants from a previous room),
-      // then set activeCallRoomId so NewCallParticipant events for this
-      // room start accumulating into a clean array before the fetch below
-      // resolves. Mute is reset by the backend on leave, so mirror that.
-      this.callParticipants = [];
-      this.isMuted = false;
-      this.activeCallRoomId = roomId;
-      this.activeCallSpaceId = spaceId;
+      this.call = await invoke<CallState>('join_call_room', { spaceId, roomId });
       this.callViewMode = 'fullscreen';
-      const participants = await invoke<string[]>('list_call_participants', { spaceId, roomId });
-      // merge rather than replace: someone else's NewCallParticipant event
-      // can land while this fetch is in flight, and a stale snapshot
-      // resolving afterwards must not erase them - same race as
-      // loadMembers/loadRooms/loadMessages. Removal stays exclusively
-      // handled by handleCallParticipantLeft.
-      this.callParticipants = Array.from(new Set([...this.callParticipants, ...participants]));
       useSoundEffectsStore().play('call-join');
+      await this.loadParticipants(spaceId, roomId);
     },
 
     async leaveCallRoom() {
       await invoke<void>('leave_call_room');
-      this.resetCallState();
+      this.call = null;
       useSoundEffectsStore().play('call-leave');
     },
 
@@ -440,15 +420,6 @@ export const useAppStore = defineStore('app', {
       unlistenAppEvents?.();
       unlistenAppEvents = null;
       this.$reset();
-    },
-
-    /** Clears local call UI state after the backend has ended the call (leave, leaving its space, logout). */
-    resetCallState() {
-      this.activeCallRoomId = null;
-      this.activeCallSpaceId = null;
-      this.callViewMode = 'fullscreen';
-      this.callParticipants = [];
-      this.isMuted = false;
     },
 
     minimizeCall() {
@@ -460,8 +431,7 @@ export const useAppStore = defineStore('app', {
     },
 
     async setMuted(muted: boolean) {
-      await invoke<void>('set_muted', { muted });
-      this.isMuted = muted;
+      this.call = await invoke<CallState | null>('set_muted', { muted });
       useSoundEffectsStore().play(muted ? 'mute' : 'unmute');
     },
 

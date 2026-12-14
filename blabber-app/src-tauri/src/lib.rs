@@ -1,8 +1,6 @@
-use blabber_core::channel::MeshActiveCall;
 use blabber_core::node::Node;
 use std::sync::Mutex;
 use tokio::sync::Mutex as TokioMutex;
-use uuid::Uuid;
 
 mod login;
 mod space;
@@ -15,14 +13,12 @@ mod result_ext;
 use login::{create_identity, list_identities, login, logout, delete_identity};
 use room::{create_room, list_rooms, send_message, list_messages, get_my_author_id, send_image, my_endpoint_id, send_file, get_media};
 use space::{create_server, list_servers, get_invite, get_relay_invite, join_space, leave_space, list_members, list_connection_types};
-use call_room::{create_call_room, list_call_rooms, join_call_room, leave_call_room, list_call_participants, set_muted};
+use call_room::{create_call_room, list_call_rooms, join_call_room, leave_call_room, current_call, list_call_participants, set_muted};
 use audio::{list_audio_devices, set_input_device, set_output_device, play_sound_effect};
 
 #[derive(Default)]
 pub struct AppState {
     pub node: TokioMutex<Option<Node>>,
-    /// the mesh call this client is currently in, if any: (room id, live call handle)
-    pub active_call_room: Mutex<Option<(Uuid, MeshActiveCall)>>,
     /// task forwarding the current node's AppEvents to the webview
     pub event_bridge: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
@@ -66,6 +62,7 @@ pub fn run() {
             list_call_rooms,
             join_call_room,
             leave_call_room,
+            current_call,
             list_call_participants,
             set_muted,
             list_audio_devices,

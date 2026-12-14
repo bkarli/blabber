@@ -124,14 +124,10 @@ pub async fn leave_space(
     space_id: Uuid,
 ) -> Result<(), String> {
     let node_guard = state.node.lock().await;
-    let node = require_node(&node_guard)?;
-
-    // end a call in this space while the space still exists to publish the departure
-    if crate::call_room::active_call_in_space(&state, node, space_id) {
-        crate::call_room::hang_up_active_call(&state, node).await;
-    }
-
-    node.leave_space(space_id).await.stringify_err()
+    require_node(&node_guard)?
+        .leave_space(space_id)
+        .await
+        .stringify_err()
 }
 
 #[tauri::command]

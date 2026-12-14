@@ -57,9 +57,6 @@ pub async fn delete_identity(
 /// down (its spaces go with it). Every path that ends or replaces a session goes
 /// through here (logout, identity deletion, logging in again).
 async fn end_session(state: &AppState, node: Option<Node>) -> Result<(), String> {
-    if let Some(node) = &node {
-        crate::call_room::hang_up_active_call(state, node).await;
-    }
     if let Some(bridge) = state.event_bridge.lock().unwrap().take() {
         bridge.abort();
     }

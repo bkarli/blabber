@@ -55,6 +55,10 @@ impl SoundHandler {
 
     pub fn set_muted(&self, _muted: bool) {}
 
+    pub fn is_muted(&self) -> bool {
+        false
+    }
+
     pub(crate) fn start_capture(&self, _listener: CaptureListener) -> Result<u64> {
         Ok(0)
     }

@@ -20,6 +20,13 @@ pub struct CallMembership {
     pub updated_at: u64,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallState {
+    pub space_id: Uuid,
+    pub room_id: Uuid,
+    pub muted: bool,
+}
+
 /// Mesh voice call room. Has synced doc that tracks whos in the call such that peers ccan dial
 /// each other.
 #[derive(Clone)]

@@ -835,6 +835,10 @@ impl SoundHandler {
         self.muted.store(muted, Ordering::Relaxed);
     }
 
+    pub fn is_muted(&self) -> bool {
+        self.muted.load(Ordering::Relaxed)
+    }
+
     fn ensure_output_started(&self) -> Result<()> {
         let mut guard = self.output_engine.lock().unwrap();
         if guard.is_none() {

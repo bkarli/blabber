@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 
 use anyhow::{Context, Result};
 use iroh::{protocol::Router, Endpoint, SecretKey, endpoint::presets};
@@ -15,6 +15,8 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::call_rooms::CallState;
+use crate::channel::MeshActiveCall;
 use crate::events::AppEvent;
 use crate::invite::{Invite, RelayInvite};
 use crate::registry::SpaceRegistry;
@@ -43,6 +45,13 @@ pub struct Node {
     /// shared audio engine: owns device selection and mixes call audio and
     /// sound effects into one output stream
     pub sound: Arc<crate::sound::SoundHandler>,
+    current_call: StdMutex<Option<CurrentCall>>,
+}
+
+struct CurrentCall {
+    space_id: Uuid,
+    room_id: Uuid,
+    call: MeshActiveCall,
 }
 
 impl Node {
@@ -61,6 +70,7 @@ impl Node {
             active_call_rooms: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             room_spaces: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             sound: Arc::new(crate::sound::SoundHandler::new()),
+            current_call: StdMutex::new(None),
         }
     }
 
@@ -262,6 +272,10 @@ impl Node {
     /// document replicas, and delete the invite/meta directory so
     /// `load_spaces` won't load it on next launch.
     pub async fn leave_space(&self, space_id: Uuid) -> Result<()> {
+        if self.current_call().is_some_and(|call| call.space_id == space_id) {
+            self.leave_call().await;
+        }
+
         let space = self
             .spaces
             .remove(space_id)
@@ -370,6 +384,7 @@ impl Node {
     }
 
     pub async fn shutdown(self) -> Result<()> {
+        self.leave_call().await;
         if let Some(router) = self.router {
             router
                 .shutdown()
@@ -532,6 +547,51 @@ impl Node {
             room.set_membership(author, my_id, false).await?;
         }
         Ok(())
+    }
+
+    pub fn current_call(&self) -> Option<CallState> {
+        self.current_call.lock().unwrap().as_ref().map(|current| CallState {
+            space_id: current.space_id,
+            room_id: current.room_id,
+            muted: self.sound.is_muted(),
+        })
+    }
+
+    pub async fn join_call(&self, space_id: Uuid, room_id: Uuid) -> Result<CallState> {
+        if let Some(call) = self.current_call().filter(|call| call.room_id == room_id) {
+            return Ok(call);
+        }
+
+        let room = self.space(space_id)?.call_room(room_id).await?;
+        self.leave_call().await;
+
+        let (call, _) = self.join_call_room(space_id, &room).await?;
+        *self.current_call.lock().unwrap() = Some(CurrentCall { space_id, room_id, call });
+        self.emit_call_state();
+        Ok(CallState { space_id, room_id, muted: self.sound.is_muted() })
+    }
+
+    pub async fn leave_call(&self) {
+        let Some(current) = self.current_call.lock().unwrap().take() else {
+            return;
+        };
+        if let Err(e) = self.leave_call_room(current.room_id, current.call).await {
+            eprintln!("failed to publish call departure for room {}: {e:#}", current.room_id);
+        }
+        self.emit_call_state();
+    }
+
+    pub fn set_muted(&self, muted: bool) -> Option<CallState> {
+        self.sound.set_muted(muted);
+        let call = self.current_call();
+        if call.is_some() {
+            self.emit_call_state();
+        }
+        call
+    }
+
+    fn emit_call_state(&self) {
+        let _ = self.events.send(AppEvent::CallStateChanged { call: self.current_call() });
     }
 }
 

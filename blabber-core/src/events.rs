@@ -1,6 +1,6 @@
 // Events for the Frontend
 use uuid::Uuid;
-use crate::{room::Message, space::Member};
+use crate::{call_rooms::CallState, room::Message, space::Member};
 use serde::{Serialize, Deserialize};
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -53,5 +53,8 @@ pub enum AppEvent {
     },
     SpaceRemoved { // node left a space
         space_id: Uuid,
+    },
+    CallStateChanged {
+        call: Option<CallState>,
     },
 }
