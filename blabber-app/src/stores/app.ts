@@ -321,19 +321,13 @@ export const useAppStore = defineStore('app', {
 
     async createRoom(spaceId: string, name: string) {
       const room = await invoke<RoomInfo>('create_room', { spaceId, name });
-      const list = (this.roomsBySpace[spaceId] ??= []);
-      if (!list.some((r) => r.id === room.id)) {
-        list.push(room);
-      }
+      this.handleNewRoom({ space_id: spaceId, room_id: room.id, room_name: room.name });
       return room;
     },
 
     async createChannel(spaceId: string, name: string) {
       const channel = await invoke<RoomInfo>('create_call_room', { spaceId, name });
-      const list = (this.channelsBySpace[spaceId] ??= []);
-      if (!list.some((r) => r.id === channel.id)) {
-        list.push(channel);
-      }
+      this.handleNewCallRoom({ space_id: spaceId, room_id: channel.id, room_name: channel.name });
       return channel;
     },
 
