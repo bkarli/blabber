@@ -484,6 +484,12 @@ impl Space {
 
         self.watch_call_room(&room, &node.events).await?;
 
+        let _ = node.events.send(AppEvent::NewCallRoom {
+            space_id: self.id,
+            room_id: room.id,
+            room_name: room.name.clone(),
+        });
+
         Ok(room)
     }
 

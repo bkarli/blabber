@@ -21,7 +21,6 @@ async fn full_cycle_join_chat_call_leave_rejoin_chat() -> Result<()> {
     let (node_a, _dir_a) = make_node("CycleAlice").await?;
     let (node_b, _dir_b) = make_node("CycleBob").await?;
 
-    let blobs_a = node_a.blobs.clone().unwrap();
     let blobs_b = node_b.blobs.clone().unwrap();
     let id_b = node_b.endpoint.as_ref().unwrap().id().to_string();
 
@@ -36,7 +35,7 @@ async fn full_cycle_join_chat_call_leave_rejoin_chat() -> Result<()> {
     assert!(
         wait_until_async(3000, 100, || async {
             space_a
-                .list_members(&blobs_a)
+                .list_members()
                 .await
                 .unwrap_or_default()
                 .iter()
@@ -48,7 +47,6 @@ async fn full_cycle_join_chat_call_leave_rejoin_chat() -> Result<()> {
 
     let mut room_b = None;
     for _ in 0..50 {
-        space_b.sync_rooms(&node_b, &blobs_b).await?;
         let rooms = space_b.rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == room_a.id) {
             room_b = Some(r.clone());
@@ -79,7 +77,6 @@ async fn full_cycle_join_chat_call_leave_rejoin_chat() -> Result<()> {
 
     let mut call_room_b = None;
     for _ in 0..50 {
-        space_b.sync_call_rooms(&node_b, &blobs_b).await?;
         let rooms = space_b.call_rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == call_room_a.id) {
             call_room_b = Some(r.clone());
@@ -121,7 +118,7 @@ async fn full_cycle_join_chat_call_leave_rejoin_chat() -> Result<()> {
     assert!(
         wait_until_async(3000, 100, || async {
             !space_a
-                .list_members(&blobs_a)
+                .list_members()
                 .await
                 .unwrap_or_default()
                 .iter()
@@ -136,7 +133,6 @@ async fn full_cycle_join_chat_call_leave_rejoin_chat() -> Result<()> {
 
     let mut room_b2 = None;
     for _ in 0..50 {
-        space_b2.sync_rooms(&node_b, &blobs_b).await?;
         let rooms = space_b2.rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == room_a.id) {
             room_b2 = Some(r.clone());
@@ -149,7 +145,6 @@ async fn full_cycle_join_chat_call_leave_rejoin_chat() -> Result<()> {
 
     let mut call_room_b2 = None;
     for _ in 0..50 {
-        space_b2.sync_call_rooms(&node_b, &blobs_b).await?;
         let rooms = space_b2.call_rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == call_room_a.id) {
             call_room_b2 = Some(r.clone());
@@ -209,9 +204,6 @@ async fn three_peers_interleaved_join_chat_leave_rejoin() -> Result<()> {
     let (node_b, _dir_b) = make_node("TriBob").await?;
     let (node_c, _dir_c) = make_node("TriCarol").await?;
 
-    let blobs_a = node_a.blobs.clone().unwrap();
-    let blobs_b = node_b.blobs.clone().unwrap();
-    let blobs_c = node_c.blobs.clone().unwrap();
     let id_b = node_b.endpoint.as_ref().unwrap().id().to_string();
 
     let space_a = node_a.create_space("Tri Space").await?;
@@ -223,7 +215,6 @@ async fn three_peers_interleaved_join_chat_leave_rejoin() -> Result<()> {
     let author_b = space_b.author().unwrap();
     let mut room_b = None;
     for _ in 0..50 {
-        space_b.sync_rooms(&node_b, &blobs_b).await?;
         let rooms = space_b.rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == room_a.id) {
             room_b = Some(r.clone());
@@ -239,7 +230,6 @@ async fn three_peers_interleaved_join_chat_leave_rejoin() -> Result<()> {
     let space_c = node_c.join_space(space_a.create_invite().await?).await?;
     let mut room_c = None;
     for _ in 0..50 {
-        space_c.sync_rooms(&node_c, &blobs_c).await?;
         let rooms = space_c.rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == room_a.id) {
             room_c = Some(r.clone());
@@ -262,7 +252,7 @@ async fn three_peers_interleaved_join_chat_leave_rejoin() -> Result<()> {
     assert!(
         wait_until_async(3000, 100, || async {
             space_c
-                .list_members(&blobs_c)
+                .list_members()
                 .await
                 .unwrap_or_default()
                 .iter()
@@ -277,8 +267,8 @@ async fn three_peers_interleaved_join_chat_leave_rejoin() -> Result<()> {
 
     assert!(
         wait_until_async(3000, 100, || async {
-            !space_a.list_members(&blobs_a).await.unwrap_or_default().iter().any(|m| m.endpoint_id == id_b)
-                && !space_c.list_members(&blobs_c).await.unwrap_or_default().iter().any(|m| m.endpoint_id == id_b)
+            !space_a.list_members().await.unwrap_or_default().iter().any(|m| m.endpoint_id == id_b)
+                && !space_c.list_members().await.unwrap_or_default().iter().any(|m| m.endpoint_id == id_b)
         })
         .await,
         "A and C should both observe B leaving"
@@ -295,7 +285,6 @@ async fn three_peers_interleaved_join_chat_leave_rejoin() -> Result<()> {
     let space_b2 = node_b.join_space(space_a.create_invite().await?).await?;
     let mut room_b2 = None;
     for _ in 0..50 {
-        space_b2.sync_rooms(&node_b, &blobs_b).await?;
         let rooms = space_b2.rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == room_a.id) {
             room_b2 = Some(r.clone());
@@ -308,8 +297,8 @@ async fn three_peers_interleaved_join_chat_leave_rejoin() -> Result<()> {
 
     assert!(
         wait_until_async(3000, 100, || async {
-            space_a.list_members(&blobs_a).await.unwrap_or_default().iter().any(|m| m.endpoint_id == id_b)
-                && space_c.list_members(&blobs_c).await.unwrap_or_default().iter().any(|m| m.endpoint_id == id_b)
+            space_a.list_members().await.unwrap_or_default().iter().any(|m| m.endpoint_id == id_b)
+                && space_c.list_members().await.unwrap_or_default().iter().any(|m| m.endpoint_id == id_b)
         })
         .await,
         "A and C should both see B reappear as a member"
@@ -387,10 +376,8 @@ async fn image_blob_content_syncs_correctly_to_late_joiners() -> Result<()> {
         .await?;
 
     let space_b = node_b.join_space(space_a.create_invite().await?).await?;
-    let blobs_b = node_b.blobs.clone().unwrap();
     let mut room_b = None;
     for _ in 0..50 {
-        space_b.sync_rooms(&node_b, &blobs_b).await?;
         let rooms = space_b.rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == room_a.id) {
             room_b = Some(r.clone());
@@ -425,10 +412,8 @@ async fn image_blob_content_syncs_correctly_to_late_joiners() -> Result<()> {
 
     // C joins even later, after B already synced it
     let space_c = node_c.join_space(space_a.create_invite().await?).await?;
-    let blobs_c = node_c.blobs.clone().unwrap();
     let mut room_c = None;
     for _ in 0..50 {
-        space_c.sync_rooms(&node_c, &blobs_c).await?;
         let rooms = space_c.rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == room_a.id) {
             room_c = Some(r.clone());
@@ -482,7 +467,6 @@ async fn call_room_reconnects_after_leaving_and_rejoining_same_call() -> Result<
     let blobs_b = node_b.blobs.clone().unwrap();
     let mut call_room_b = None;
     for _ in 0..50 {
-        space_b.sync_call_rooms(&node_b, &blobs_b).await?;
         let rooms = space_b.call_rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == call_room_a.id) {
             call_room_b = Some(r.clone());
@@ -560,13 +544,10 @@ async fn full_component_state_audit_after_complex_flow() -> Result<()> {
     random_a.send_message(author_a, "random message").await?;
 
     let space_b = node_b.join_space(space_a.create_invite().await?).await?;
-    let blobs_b = node_b.blobs.clone().unwrap();
 
     assert!(
         wait_until_async(3000, 100, || async {
-            space_b.sync_rooms(&node_b, &blobs_b).await.is_ok()
-                && space_b.sync_call_rooms(&node_b, &blobs_b).await.is_ok()
-                && space_b.rooms.lock().await.len() == 2
+            space_b.rooms.lock().await.len() == 2
                 && space_b.call_rooms.lock().await.len() == 1
         })
         .await,
@@ -590,7 +571,7 @@ async fn full_component_state_audit_after_complex_flow() -> Result<()> {
     assert_eq!(call_room_names, vec!["voice".to_string()]);
 
     // component: members, both present with correct fields
-    let members = space_b.list_members(&blobs_b).await?;
+    let members = space_b.list_members().await?;
     assert_eq!(members.len(), 2, "exactly A and B should be members");
     let member_a = members.iter().find(|m| m.endpoint_id == id_a).expect("A should be a member");
     assert_eq!(member_a.display_name, "AuditAlice");
@@ -643,12 +624,9 @@ async fn full_component_state_audit_after_complex_flow() -> Result<()> {
 }
 
 /// A peer leaves and rejoins a space that already has several rooms and call
-/// rooms. Mirrors the real app's actual join flow (blabber-app/src-tauri's
-/// `join_space` command always does one bulk `sync_rooms`/`sync_call_rooms`
-/// pass immediately after joining - unlike relying on live discovery alone,
-/// that bulk query reads current doc state directly and isn't subject to
-/// any import/subscribe timing race, so it's the reliable way to catch a
-/// batch of pre-existing entries). After that initial resync, anything
+/// rooms. `Space::watch` first delivers every entry already in the info doc,
+/// so the pre-existing rooms show up without a separate catch-up pass.
+/// After that, anything
 /// created *afterward* - while B is fully caught up and steady-state - must
 /// still be discovered purely through the live watcher, extending the
 /// single-room regression in room_message_sync.rs to a multi-room and
@@ -665,21 +643,13 @@ async fn multiple_rooms_and_call_rooms_all_discovered_after_rejoin() -> Result<(
     let call1_a = space_a.create_call_room(&node_a, author_a, "call-one").await?;
 
     let space_b = node_b.join_space(space_a.create_invite().await?).await?;
-    let blobs_b = node_b.blobs.clone().unwrap();
-    space_b.sync_rooms(&node_b, &blobs_b).await?;
-    space_b.sync_call_rooms(&node_b, &blobs_b).await?;
 
     node_b.leave_space(space_b.id()).await?;
 
-    // B rejoins and does the same one-shot bulk resync the Tauri join_space
-    // command always does - this is what actually protects against a batch
-    // of pre-existing entries racing the live-event subscription.
     let space_b2 = node_b.join_space(space_a.create_invite().await?).await?;
     assert!(
         wait_until_async(3000, 100, || async {
-            space_b2.sync_rooms(&node_b, &blobs_b).await.is_ok()
-                && space_b2.sync_call_rooms(&node_b, &blobs_b).await.is_ok()
-                && space_b2.rooms.lock().await.len() == 2
+            space_b2.rooms.lock().await.len() == 2
                 && space_b2.call_rooms.lock().await.len() == 1
         })
         .await,

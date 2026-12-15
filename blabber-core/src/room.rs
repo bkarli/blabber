@@ -1,18 +1,17 @@
-use std::{collections::HashMap, sync::Arc, time::{SystemTime, UNIX_EPOCH}};
+use std::{sync::Arc, time::{SystemTime, UNIX_EPOCH}};
 use crate::sealed_doc::Change;
 use base64::{engine::general_purpose::STANDARD as base64_engine, Engine as _};
 use image::imageops::FilterType;
 
 use anyhow::{Context, Result};
 use iroh_blobs::store::fs::FsStore;
-use iroh_docs::{AuthorId, DocTicket, Entry, api::Doc, engine::LiveEvent, protocol::Docs, store::Query};
-use n0_future::StreamExt;
+use iroh_docs::{AuthorId, DocTicket, Entry, api::Doc, protocol::Docs};
 use tokio::{sync::{Mutex, broadcast}, task::JoinHandle};
 use uuid::Uuid;
 use serde::{Serialize, Deserialize};
 use zeroize::Zeroizing;
 
-use crate::{crypto, events::AppEvent, sealed_doc::SealedDoc};
+use crate::{events::AppEvent, sealed_doc::SealedDoc};
 
 const MSG_PREFIX: &str = "msg/";
 const MEDIA_PREFIX: &str = "media/";
@@ -138,7 +137,7 @@ impl Room {
         };
 
         // opaque doc key: timestamp/author only live inside the encrypted payload
-        let doc_key = format!("msg/{}", Uuid::new_v4());
+        let doc_key = format!("{MSG_PREFIX}{}", Uuid::new_v4());
         let plaintext = Zeroizing::new(postcard::to_allocvec(&message)?);
         sealed.messages.put(author, doc_key, &plaintext).await
     }
@@ -166,7 +165,7 @@ impl Room {
     ) -> Result<String> {
         let sealed = self.sealed()?;
 
-        let media_key = format!("media/{}", Uuid::new_v4());
+        let media_key = format!("{MEDIA_PREFIX}{}", Uuid::new_v4());
         sealed.media.put(author, media_key.clone(), data).await?;
 
         Ok(media_key)
@@ -231,7 +230,7 @@ impl Room {
     /// returns all the messages in a specific room in no defined order.
     pub async fn list_messages(&self) -> Result<Vec<Message>> {
         let Some(sealed) = &self.sealed else { return Ok(Vec::new()) };
-        let entries = sealed.messages.get_all("msg/").await?;
+        let entries = sealed.messages.get_all(MSG_PREFIX).await?;
         Ok(entries
             .iter()
             .filter_map(|(entry, plaintext)| Self::decode_verified(entry, plaintext))
@@ -251,7 +250,7 @@ impl Room {
     }
 
 
-    /// starts self.cache with a bulk read and sets up live sync for calling apply_event or try_apply_entry as long as room exists.
+    /// clears self.cache and refills it from the messages doc: first every existing message, then live ones.
     pub async fn watch(
         &self,
         events: broadcast::Sender<AppEvent>,

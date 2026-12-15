@@ -32,13 +32,11 @@ async fn relay_never_decrypts_but_still_propagates_ciphertext() -> Result<()> {
     // it discovers the pre-existing room/call room the same way a
     // later joining member does
     let blobs_relay = node_relay.blobs.clone().unwrap();
-    space_relay.sync_rooms(&node_relay, &blobs_relay).await?;
-    space_relay.sync_call_rooms(&node_relay, &blobs_relay).await?;
 
     // the relay never learns real (encrypted) member records - the only
     // entries it can ever see in its own view of the members doc are
     // cleartext relay/ presence entries, including its own
-    let relay_members = space_relay.list_members(&blobs_relay).await?;
+    let relay_members = space_relay.list_members().await?;
     assert!(
         relay_members.iter().all(|m| m.is_relay),
         "a blind relay must never decode a real (encrypted) member record"
@@ -46,10 +44,9 @@ async fn relay_never_decrypts_but_still_propagates_ciphertext() -> Result<()> {
 
     // and a real member should, in turn, see the relay's own presence -
     // clearly marked as a relay, not a human
-    let blobs_a = node_a.blobs.clone().unwrap();
     let mut alice_sees_relay = false;
     for _ in 0..50 {
-        let members = space_a.list_members(&blobs_a).await?;
+        let members = space_a.list_members().await?;
         if members.iter().any(|m| m.is_relay) {
             alice_sees_relay = true;
             break;
@@ -138,8 +135,6 @@ async fn relay_discovers_room_created_after_it_joined() -> Result<()> {
 
     let relay_invite = space_a.create_relay_invite().await?;
     let space_relay = node_relay.join_space_relay(relay_invite).await?;
-    let blobs_relay = node_relay.blobs.clone().unwrap();
-    space_relay.sync_rooms(&node_relay, &blobs_relay).await?;
     assert!(space_relay.rooms.lock().await.is_empty());
 
     // NOW A creates a room, after the relay already joined

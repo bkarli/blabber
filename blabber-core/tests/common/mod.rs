@@ -92,8 +92,7 @@ pub async fn share_call_space(nodes: &[&Node], room_id: Uuid) -> Result<Vec<Spac
         .collect();
     let endpoint_ids = &endpoint_ids;
     // same source CallRoomProtocol checks: the members doc itself, not member_cache
-    for (node, joined) in nodes.iter().zip(&spaces) {
-        let blobs = node.blobs.as_ref().unwrap();
+    for joined in &spaces {
         let synced = wait_until_async(10000, 100, || async move {
             let Ok(members) = joined.list_members().await else { return false };
             endpoint_ids.iter().all(|id| members.iter().any(|m| &m.endpoint_id == id))

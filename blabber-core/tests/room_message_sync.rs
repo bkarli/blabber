@@ -7,8 +7,8 @@ use anyhow::Result;
 mod common;
 use common::make_node;
 
-/// A room that exists before B joins is discovered by Space::sync_rooms's
-/// bulk loop, which explicitly calls Room::watch for it. Sanity check that
+/// A room that exists before B joins is discovered by the initial pass of
+/// Space::watch, which calls Room::watch for it. Sanity check that
 /// this path works: history and live messages should both sync.
 #[tokio::test]
 async fn room_existing_before_join_syncs_messages() -> Result<()> {
@@ -21,11 +21,9 @@ async fn room_existing_before_join_syncs_messages() -> Result<()> {
     room_a.send_message(author_a, "hello before B joins").await?;
 
     let space_b = node_b.join_space(space_a.create_invite().await?).await?;
-    let blobs_b = node_b.blobs.clone().unwrap();
 
     let mut room_b = None;
     for _ in 0..50 {
-        space_b.sync_rooms(&node_b, &blobs_b).await?;
         let rooms = space_b.rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == room_a.id) {
             room_b = Some(r.clone());
@@ -62,8 +60,8 @@ async fn room_existing_before_join_syncs_messages() -> Result<()> {
 }
 
 /// A room created by A AFTER B has already joined the space is discovered
-/// only through Space::try_apply_entry's live "room/" doc-watch path, not
-/// sync_rooms's bulk loop. This is the reported bug: that path used to never
+/// only through the live "room/" watcher in Space::watch, not its initial
+/// pass. This is the reported bug: that path used to never
 /// call Room::watch, so the room's messages doc was imported but never
 /// subscribed - list_messages() still works (iroh-docs keeps an imported doc
 /// live-synced regardless of subscription), but AppEvent::NewMessage, the
@@ -77,10 +75,8 @@ async fn room_created_after_join_syncs_messages() -> Result<()> {
 
     let space_a = node_a.create_space("Late Room Space").await?;
     let space_b = node_b.join_space(space_a.create_invite().await?).await?;
-    let blobs_b = node_b.blobs.clone().unwrap();
 
     // B is fully joined and has already done its initial sync (finds nothing yet)
-    space_b.sync_rooms(&node_b, &blobs_b).await?;
     assert!(space_b.rooms.lock().await.is_empty());
 
     // subscribe before A creates the room so we don't miss the event

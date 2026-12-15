@@ -662,6 +662,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn create_call_room_emits_new_call_room_for_creator() -> Result<()> {
+        let identity = crate::identity::Identity::new("Alice");
+        let mut node = Node::new(identity);
+        let dir = tempdir().context("failed to create tempdir")?;
+        node.run(dir.path().to_path_buf()).await?;
+
+        let mut events = node.subscribe_events();
+        let space = node.create_space("Test Space").await?;
+        let author = space.author().context("author not created")?;
+        let room = space.create_call_room(&node, author, "voice").await?;
+
+        let found = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                match events.recv().await {
+                    Ok(AppEvent::NewCallRoom { room_id, room_name, .. }) if room_id == room.id => {
+                        return room_name == "voice";
+                    }
+                    Ok(_) => continue,
+                    Err(_) => return false,
+                }
+            }
+        })
+        .await
+        .unwrap_or(false);
+
+        assert!(found, "expected a NewCallRoom event for the creator");
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn leaving_space_tombstones_member_and_emits_member_left_event() -> Result<()> {
         let identity = crate::identity::Identity::new("Alice");
         let mut node = Node::new(identity);

@@ -110,7 +110,6 @@ async fn call_room_discovery_syncs_and_connects() -> Result<()> {
     // B discovers the call room via space info doc sync
     let mut room_b = None;
     for _ in 0..100 {
-        space_b.sync_call_rooms(&node_b, &blobs_b).await?;
         let rooms = space_b.call_rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == room_a.id) {
             room_b = Some(r.clone());
@@ -264,7 +263,6 @@ async fn left_participant_is_not_redialed_by_new_joiner() -> Result<()> {
     // B discovers the room and A's membership, then joins
     let mut room_b = None;
     for _ in 0..100 {
-        space_b.sync_call_rooms(&node_b, &blobs_b).await?;
         let rooms = space_b.call_rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == room_a.id) {
             room_b = Some(r.clone());
@@ -294,7 +292,6 @@ async fn left_participant_is_not_redialed_by_new_joiner() -> Result<()> {
     // C joins afterwards and should discover only A as an active member
     let mut room_c = None;
     for _ in 0..100 {
-        space_c.sync_call_rooms(&node_c, &blobs_c).await?;
         let rooms = space_c.call_rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == room_a.id) {
             room_c = Some(r.clone());
@@ -355,7 +352,6 @@ async fn accept_side_emits_new_call_participant_event() -> Result<()> {
 
     let mut room_b = None;
     for _ in 0..100 {
-        space_b.sync_call_rooms(&node_b, &blobs_b).await?;
         let rooms = space_b.call_rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == room_a.id) {
             room_b = Some(r.clone());
@@ -422,7 +418,6 @@ async fn remote_departure_emits_call_participant_left_event() -> Result<()> {
 
     let mut room_b = None;
     for _ in 0..100 {
-        space_b.sync_call_rooms(&node_b, &blobs_b).await?;
         let rooms = space_b.call_rooms.lock().await;
         if let Some(r) = rooms.iter().find(|r| r.id == room_a.id) {
             room_b = Some(r.clone());
@@ -484,7 +479,6 @@ async fn bystander_sees_call_participants_without_ever_joining() -> Result<()> {
     let (node_a, _dir_a) = make_node("BystanderAlice").await?;
     let (node_c, _dir_c) = make_node("BystanderCarol").await?;
 
-    let blobs_c = node_c.blobs.clone().unwrap();
 
     let space_a = node_a.create_space("Bystander Test Space").await?;
     let space_c = node_c.join_space(space_a.create_invite().await?).await?;
@@ -495,8 +489,7 @@ async fn bystander_sees_call_participants_without_ever_joining() -> Result<()> {
     // C discovers the room via space info doc sync, which also sets up
     // C's watch on the room's call_log doc.
     let discovered = wait_until_async(4000, 100, || async {
-        space_c.sync_call_rooms(&node_c, &blobs_c).await.is_ok()
-            && space_c.call_rooms.lock().await.iter().any(|r| r.id == room_a.id)
+        space_c.call_rooms.lock().await.iter().any(|r| r.id == room_a.id)
     })
     .await;
     assert!(discovered, "C never discovered the call room via doc sync");
@@ -576,13 +569,11 @@ async fn blind_relay_cannot_dial_into_call() -> Result<()> {
 
     // wait until A actually knows the relay, so the rejection below is the
     // is_relay exclusion and not just a member record that hasn't synced yet
-    let blobs_a = node_a.blobs.clone().unwrap();
     let relay_known = wait_until_async(10000, 100, || {
         let space_a = space_a.clone();
-        let blobs_a = blobs_a.clone();
         let id_relay = id_relay.clone();
         async move {
-            let Ok(members) = space_a.list_members(&blobs_a).await else { return false };
+            let Ok(members) = space_a.list_members().await else { return false };
             members.iter().any(|m| m.endpoint_id == id_relay && m.is_relay)
         }
     })

@@ -18,12 +18,10 @@ async fn rejoin_after_leaving_resyncs_rooms_and_membership() -> Result<()> {
 
     let invite1 = space_a.create_invite().await?;
     let space_b = node_b.join_space(invite1).await?;
-    let blobs_b = node_b.blobs.clone().unwrap();
 
     // B should see the pre-existing room right after the initial join
     let mut saw_room_initially = false;
     for _ in 0..50 {
-        space_b.sync_rooms(&node_b, &blobs_b).await?;
         if !space_b.rooms.lock().await.is_empty() {
             saw_room_initially = true;
             break;
@@ -33,11 +31,10 @@ async fn rejoin_after_leaving_resyncs_rooms_and_membership() -> Result<()> {
     assert!(saw_room_initially, "B should see the existing room on initial join");
 
     // A should see B as a member
-    let blobs_a = node_a.blobs.clone().unwrap();
     let id_b = node_b.endpoint.as_ref().unwrap().id().to_string();
     let mut members_a = vec![];
     for _ in 0..50 {
-        members_a = space_a.list_members(&blobs_a).await?;
+        members_a = space_a.list_members().await?;
         if members_a.iter().any(|m| m.endpoint_id == id_b) {
             break;
         }
@@ -55,7 +52,7 @@ async fn rejoin_after_leaving_resyncs_rooms_and_membership() -> Result<()> {
     // A should observe B leaving
     let mut members_a_after_leave = vec![];
     for _ in 0..50 {
-        members_a_after_leave = space_a.list_members(&blobs_a).await?;
+        members_a_after_leave = space_a.list_members().await?;
         if !members_a_after_leave.iter().any(|m| m.endpoint_id == id_b) {
             break;
         }
@@ -73,7 +70,6 @@ async fn rejoin_after_leaving_resyncs_rooms_and_membership() -> Result<()> {
     // does B see the room after rejoining?
     let mut saw_room_after_rejoin = false;
     for _ in 0..50 {
-        space_b2.sync_rooms(&node_b, &blobs_b).await?;
         if !space_b2.rooms.lock().await.is_empty() {
             saw_room_after_rejoin = true;
             break;
@@ -88,7 +84,7 @@ async fn rejoin_after_leaving_resyncs_rooms_and_membership() -> Result<()> {
     // does A see B as a member again?
     let mut members_a_after_rejoin = vec![];
     for _ in 0..50 {
-        members_a_after_rejoin = space_a.list_members(&blobs_a).await?;
+        members_a_after_rejoin = space_a.list_members().await?;
         if members_a_after_rejoin.iter().any(|m| m.endpoint_id == id_b) {
             break;
         }
@@ -119,11 +115,9 @@ async fn rejoin_with_same_invite_string_resyncs_rooms_and_membership() -> Result
     let invite = space_a.create_invite().await?;
     let invite_str = invite.serialize_invite()?;
     let space_b = node_b.join_space(invite).await?;
-    let blobs_b = node_b.blobs.clone().unwrap();
 
     let mut saw_room_initially = false;
     for _ in 0..50 {
-        space_b.sync_rooms(&node_b, &blobs_b).await?;
         if !space_b.rooms.lock().await.is_empty() {
             saw_room_initially = true;
             break;
@@ -135,10 +129,9 @@ async fn rejoin_with_same_invite_string_resyncs_rooms_and_membership() -> Result
     let space_b_id = space_b.id();
     node_b.leave_space(space_b_id).await?;
 
-    let blobs_a = node_a.blobs.clone().unwrap();
     let id_b = node_b.endpoint.as_ref().unwrap().id().to_string();
     for _ in 0..50 {
-        let members = space_a.list_members(&blobs_a).await?;
+        let members = space_a.list_members().await?;
         if !members.iter().any(|m| m.endpoint_id == id_b) {
             break;
         }
@@ -151,7 +144,6 @@ async fn rejoin_with_same_invite_string_resyncs_rooms_and_membership() -> Result
 
     let mut saw_room_after_rejoin = false;
     for _ in 0..50 {
-        space_b2.sync_rooms(&node_b, &blobs_b).await?;
         if !space_b2.rooms.lock().await.is_empty() {
             saw_room_after_rejoin = true;
             break;
@@ -165,7 +157,7 @@ async fn rejoin_with_same_invite_string_resyncs_rooms_and_membership() -> Result
 
     let mut members_a_after_rejoin = vec![];
     for _ in 0..50 {
-        members_a_after_rejoin = space_a.list_members(&blobs_a).await?;
+        members_a_after_rejoin = space_a.list_members().await?;
         if members_a_after_rejoin.iter().any(|m| m.endpoint_id == id_b) {
             break;
         }
