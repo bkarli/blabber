@@ -19,6 +19,12 @@ const roomName = ref('');
 const isPrivate = ref(false);
 const selectedMemberIds = ref<string[]>([]);
 const memberSearch = ref('');
+
+function toggleMember(authorId: string, checked: boolean) {
+  selectedMemberIds.value = checked
+    ? [...selectedMemberIds.value, authorId]
+    : selectedMemberIds.value.filter((id) => id !== authorId);
+}
 const creating = ref(false);
 const error = ref<string | null>(null);
 
@@ -118,11 +124,9 @@ async function handleCreate() {
               :style="frameStyle('ghostrow')"
               class="px-frame flex cursor-pointer items-center gap-2 text-sm"
             >
-              <input
-                v-model="selectedMemberIds"
-                type="checkbox"
-                :value="m.author_id"
-                class="h-4 w-4 accent-primary"
+              <Checkbox
+                :model-value="selectedMemberIds.includes(m.author_id)"
+                @update:model-value="(checked) => toggleMember(m.author_id, checked === true)"
               />
               {{ m.display_name }}
             </label>

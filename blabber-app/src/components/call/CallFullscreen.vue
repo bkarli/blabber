@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { initials } from '@/lib/utils';
-import { Button } from '@/components/ui/button';
 import PxButton from '@/components/pixel/PxButton.vue';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { useAppStore } from '@/stores/app';
@@ -54,15 +53,16 @@ async function toggleMute() {
     </div>
 
     <div class="flex items-center gap-4">
-      <Button :variant="store.isMuted ? 'destructive' : 'secondary'" size="icon" class="h-12 w-12 rounded-full"
-              @click="toggleMute()"
+      <PxButton
+        :class="store.isMuted ? 'text-destructive' : 'text-foreground'"
+        :title="store.isMuted ? 'Unmute' : 'Mute'"
+        @click="toggleMute()"
       >
-        <PxIcon name="mic-off" v-if="store.isMuted" />
-        <PxIcon name="mic" v-else />
-      </Button>
-      <Button variant="destructive" size="icon" class="h-14 w-14 rounded-full" @click="hangUp">
-        <PxIcon name="phone-off" />
-      </Button>
+        <PxIcon :name="store.isMuted ? 'mic-off' : 'mic'" :scale="2" />
+      </PxButton>
+      <PxButton class="text-destructive" title="Hang up" @click="hangUp">
+        <PxIcon name="phone-off" :scale="2" />
+      </PxButton>
     </div>
   </div>
 </template>

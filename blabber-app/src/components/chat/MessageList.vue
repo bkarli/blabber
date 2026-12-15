@@ -186,7 +186,9 @@ function formatTime(ms: number) {
 
   <Dialog v-model:open="lightboxOpen">
     <DialogContent class="max-w-3xl">
-      <img v-if="lightboxSrc" :src="lightboxSrc" class="w-full rounded-lg" />
+      <div v-if="lightboxSrc" v-bind="frameAttrs('media')" :style="frameStyle('media')" class="px-frame">
+        <img :src="lightboxSrc" class="w-full" />
+      </div>
     </DialogContent>
   </Dialog>
 </template>

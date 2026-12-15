@@ -63,6 +63,7 @@ export const FRAMES = {
   },
 
   text: { slice: [3, 3, 3, 3], padding: [3, 5, 3, 5], minHeight: 20 },
+  checkbox: { sprite: 'text', slice: [3, 3, 3, 3], size: [9, 9] },
 
   sendbutton: {
     states: { disabled: 'clicked' },

@@ -59,7 +59,7 @@ async function toggleMute() {
         <Avatar
           v-for="participant in store.callParticipants.slice(0, MAX_VISIBLE_AVATARS)"
           :key="participant"
-          class="h-14 w-14 border-2 border-card"
+          class="h-14 w-14"
         >
           <AvatarFallback class="text-sm">
             {{ initials(store.displayNameForEndpoint(props.spaceId, participant)) }}

@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import PxButton from '@/components/pixel/PxButton.vue';
-import { Switch } from '@/components/ui/switch';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { api, type AudioDeviceInfo } from '@/lib/tauri';
 import { useAuthStore } from '@/stores/auth';
@@ -220,10 +220,10 @@ async function handleLogout(){
               class="flex items-center justify-between gap-4"
             >
               <Label :for="`sfx-${effect.id}`">{{ effect.label }}</Label>
-              <Switch
+              <Checkbox
                 :id="`sfx-${effect.id}`"
                 :model-value="effect.enabled"
-                @update:model-value="(value) => soundEffects.setEnabled(effect.id as SoundEffectId, value)"
+                @update:model-value="(value) => soundEffects.setEnabled(effect.id as SoundEffectId, value === true)"
               />
             </div>
           </CollapsibleContent>
@@ -281,7 +281,7 @@ async function handleLogout(){
       <AlertDialogFooter>
         <AlertDialogCancel :disabled="deleting">Cancel</AlertDialogCancel>
         <AlertDialogAction
-          class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+          class="text-destructive"
           :disabled="deleting"
           @click.prevent="handleDelete"
         >

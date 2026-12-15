@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils"
 import { frameAttrs, frameStyle } from "@/lib/pixel-ui"
 import SheetOverlay from "./SheetOverlay.vue"
 import PxIcon from "@/components/pixel/PxIcon.vue"
+import PxButton from "@/components/pixel/PxButton.vue"
 
 interface SheetContentProps extends DialogContentProps {
   class?: HTMLAttributes["class"]
@@ -53,11 +54,10 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
     >
       <slot />
 
-      <DialogClose
-        class="ring-offset-background focus:ring-ring data-[state=open]:bg-secondary absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none"
-      >
-        <PxIcon name="x" />
-        <span class="sr-only">Close</span>
+      <DialogClose as-child>
+        <PxButton frame="ghostbutton" class="absolute top-4 right-4 text-muted-foreground hover:text-foreground" title="Close" aria-label="Close">
+          <PxIcon name="x" />
+        </PxButton>
       </DialogClose>
     </DialogContent>
   </DialogPortal>

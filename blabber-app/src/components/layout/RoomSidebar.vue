@@ -201,7 +201,7 @@ watch(
               <Avatar
                 v-for="endpointId in store.participantsFor(channel.id).slice(0, MAX_VISIBLE_PARTICIPANTS)"
                 :key="endpointId"
-                class="h-5 w-5 border border-sidebar"
+                class="h-5 w-5"
                 :title="store.displayNameForEndpoint(spaceId, endpointId)"
               >
                 <AvatarFallback class="text-[9px]">
@@ -242,7 +242,7 @@ watch(
         <AlertDialogFooter>
           <AlertDialogCancel :disabled="leaving">Cancel</AlertDialogCancel>
           <AlertDialogAction
-            class="bg-destructive text-white hover:bg-destructive/90"
+            class="text-destructive"
             :disabled="leaving"
             @click.prevent="handleLeave"
           >
