@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 
 use anyhow::{Context, Result};
-use iroh::{protocol::Router, Endpoint, SecretKey, endpoint::presets};
+use iroh::{protocol::Router, Endpoint, SecretKey, Watcher, endpoint::{presets, RelayStatus}};
 use iroh_blobs::store::fs::FsStore;
 use iroh_blobs::{ALPN as BLOBS_ALPN, BlobsProtocol};
 use iroh_docs::{protocol::Docs, AuthorId, ALPN as DOCS_ALPN};
@@ -29,6 +29,7 @@ pub struct Snapshot {
     pub spaces: Vec<SpaceSnapshot>,
     pub call: Option<CallState>,
     pub unread: Vec<Uuid>,
+    pub online: bool,
 }
 
 pub struct Node {
@@ -103,7 +104,12 @@ impl Node {
         for space in self.spaces() {
             spaces.push(space.snapshot(&self.presence).await);
         }
-        Snapshot { spaces, call: self.current_call(), unread: self.read.lock().await.unread() }
+        Snapshot {
+            spaces,
+            call: self.current_call(),
+            unread: self.read.lock().await.unread(),
+            online: self.presence.online(),
+        }
     }
 
     pub async fn set_active_room(&self, target: Option<(Uuid, Uuid)>) {
@@ -161,8 +167,13 @@ impl Node {
         let events = self.events.clone();
         self.presence_task = Some(tokio::spawn(async move {
             let mut ticker = tokio::time::interval(PRESENCE_POLL_INTERVAL);
+            let mut relay = endpoint.home_relay_status();
             loop {
                 ticker.tick().await;
+                let online = relay.get().iter().any(RelayStatus::is_connected);
+                if presence.set_online(online) {
+                    let _ = events.send(AppEvent::OnlineChanged { online });
+                }
                 refresh_connections(&endpoint, &spaces, &presence, &events).await;
             }
         }));

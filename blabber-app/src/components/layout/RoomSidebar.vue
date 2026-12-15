@@ -112,6 +112,7 @@ async function joinChannel(channelId: string) {
         <PxButton
           frame="ghostbutton"
           class="text-muted-foreground hover:text-destructive"
+          title="Leave space"
           @click="confirmLeaveOpen = true"
         >
           <PxIcon name="log-out" />

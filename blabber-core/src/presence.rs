@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use iroh::endpoint::TransportAddrUsage;
@@ -48,11 +49,20 @@ impl Connections {
 pub struct Presence {
     local: EndpointId,
     pub connections: Connections,
+    relay_connected: Arc<AtomicBool>,
 }
 
 impl Presence {
     pub fn new(local: EndpointId) -> Self {
-        Self { local, connections: Connections::default() }
+        Self { local, connections: Connections::default(), relay_connected: Arc::default() }
+    }
+
+    pub fn online(&self) -> bool {
+        self.relay_connected.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_online(&self, online: bool) -> bool {
+        self.relay_connected.swap(online, Ordering::Relaxed) != online
     }
 
     pub fn view(&self, member: Member, online: bool) -> MemberView {

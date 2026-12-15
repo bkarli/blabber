@@ -31,6 +31,9 @@ async fn members_report_me_online_and_connection() -> Result<()> {
     let id_a = endpoint_of(&node_a);
     let id_b = endpoint_of(&node_b);
 
+    let relay_online = wait_until_async(20000, 200, || async { node_a.snapshot().await.online }).await;
+    assert!(relay_online, "A should report itself online once its home relay is connected");
+
     let me = view_of(&node_a, space_id, &id_a).await.expect("own entry listed");
     assert!(me.is_me);
     assert!(me.online);
