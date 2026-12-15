@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use blabber_core::sound::AudioDeviceInfo;
-use crate::AppState;
+use crate::{require_node, AppState};
 use crate::result_ext::ResultExt;
 
 /// Persistent device selection, global to the app, stored alongside identities/spaces.
@@ -49,7 +49,7 @@ pub struct AudioDevicesResponse {
 #[tauri::command]
 pub async fn list_audio_devices(state: State<'_, AppState>) -> Result<AudioDevicesResponse, String> {
     let node_guard = state.node.lock().await;
-    let node = node_guard.as_ref().ok_or("Node not started yet... please log in first")?;
+    let node = require_node(&node_guard)?;
 
     let inputs = node.sound.list_input_devices().stringify_err()?;
     let outputs = node.sound.list_output_devices().stringify_err()?;
@@ -70,7 +70,7 @@ pub async fn set_input_device(
     device_name: Option<String>,
 ) -> Result<(), String> {
     let node_guard = state.node.lock().await;
-    let node = node_guard.as_ref().ok_or("Node not started yet... please log in first")?;
+    let node = require_node(&node_guard)?;
     node.sound.set_input_device(device_name.clone()).stringify_err()?;
 
     let mut settings = load_audio_settings(&app)?;
@@ -86,7 +86,7 @@ pub async fn set_output_device(
     device_name: Option<String>,
 ) -> Result<(), String> {
     let node_guard = state.node.lock().await;
-    let node = node_guard.as_ref().ok_or("Node not started yet... please log in first")?;
+    let node = require_node(&node_guard)?;
     node.sound.set_output_device(device_name.clone()).stringify_err()?;
 
     let mut settings = load_audio_settings(&app)?;
@@ -98,7 +98,7 @@ pub async fn set_output_device(
 #[tauri::command]
 pub async fn play_sound_effect(app: AppHandle, state: State<'_, AppState>, name: String) -> Result<(), String> {
     let node_guard = state.node.lock().await;
-    let node = node_guard.as_ref().ok_or("Node not started yet... please log in first")?;
+    let node = require_node(&node_guard)?;
 
     let resource_dir = app.path().resource_dir().stringify_err()?;
     let sound_path = resource_dir.join("assets/sounds").join(format!("{name}.mp3"));

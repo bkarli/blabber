@@ -13,12 +13,10 @@ async fn room_with_no_key_reads_nothing_and_cannot_send() -> Result<()> {
     let room_a = space_a.create_room(&node_a, author_a, "general").await?;
     room_a.send_message(author_a, "visible only with the key").await?;
 
-    let blobs_a = node_a.blobs.clone().unwrap();
-
     // give the doc a moment to actually persist the write locally
     let mut history = Vec::new();
     for _ in 0..50 {
-        history = room_a.list_messages(blobs_a.clone()).await?;
+        history = room_a.list_messages().await?;
         if !history.is_empty() {
             break;
         }
@@ -47,6 +45,7 @@ async fn room_with_no_key_reads_nothing_and_cannot_send() -> Result<()> {
 
     let blind_room = blabber_core::room::Room::from_ticket(
         docs_blind,
+        blobs_blind.clone(),
         room_a.id,
         "irrelevant-without-key".to_string(),
         messages_ticket,
@@ -58,7 +57,7 @@ async fn room_with_no_key_reads_nothing_and_cannot_send() -> Result<()> {
     // give the blind side's doc sync/blob download a moment to actually settle
     let mut blind_history = Vec::new();
     for _ in 0..50 {
-        blind_history = blind_room.list_messages(blobs_blind.clone()).await?;
+        blind_history = blind_room.list_messages().await?;
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     assert!(

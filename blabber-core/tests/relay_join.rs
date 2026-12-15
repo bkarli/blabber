@@ -71,7 +71,7 @@ async fn relay_never_decrypts_but_still_propagates_ciphertext() -> Result<()> {
         }
         found.expect("relay never discovered the pre-existing room")
     };
-    let relay_messages = room_relay.list_messages(blobs_relay.clone()).await?;
+    let relay_messages = room_relay.list_messages().await?;
     assert!(relay_messages.is_empty(), "a blind relay must never decrypt message content");
 
     let call_room_relay = {

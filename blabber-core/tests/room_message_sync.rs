@@ -38,7 +38,7 @@ async fn room_existing_before_join_syncs_messages() -> Result<()> {
 
     let mut history = Vec::new();
     for _ in 0..50 {
-        history = room_b.list_messages(blobs_b.clone()).await?;
+        history = room_b.list_messages().await?;
         if !history.is_empty() {
             break;
         }
@@ -50,7 +50,7 @@ async fn room_existing_before_join_syncs_messages() -> Result<()> {
     room_a.send_message(author_a, "hello after B joined").await?;
     let mut saw_live = false;
     for _ in 0..50 {
-        if room_b.list_messages(blobs_b.clone()).await?.len() >= 2 {
+        if room_b.list_messages().await?.len() >= 2 {
             saw_live = true;
             break;
         }
@@ -133,7 +133,7 @@ async fn room_created_after_join_syncs_messages() -> Result<()> {
     // this is what a fresh loadMessages() fetch after re-entering the room uses)
     let mut saw_in_history = false;
     for _ in 0..50 {
-        if !room_b.list_messages(blobs_b.clone()).await?.is_empty() {
+        if !room_b.list_messages().await?.is_empty() {
             saw_in_history = true;
             break;
         }

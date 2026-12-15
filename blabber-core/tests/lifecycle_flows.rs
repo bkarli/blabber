@@ -64,7 +64,7 @@ async fn full_cycle_join_chat_call_leave_rejoin_chat() -> Result<()> {
     assert!(
         wait_until_async(3000, 100, || async {
             room_a
-                .list_messages(blobs_a.clone())
+                .list_messages()
                 .await
                 .unwrap_or_default()
                 .iter()
@@ -161,7 +161,7 @@ async fn full_cycle_join_chat_call_leave_rejoin_chat() -> Result<()> {
     let call_room_b2 = call_room_b2.expect("B should rediscover the call room after rejoining");
 
     // history must survive the leave/rejoin cycle
-    let history = room_b2.list_messages(blobs_b.clone()).await?;
+    let history = room_b2.list_messages().await?;
     assert!(
         history.iter().any(|m| message_text(m) == Some("hi from B")),
         "B should still see the original message history after rejoining"
@@ -252,7 +252,7 @@ async fn three_peers_interleaved_join_chat_leave_rejoin() -> Result<()> {
 
     assert!(
         wait_until_async(3000, 100, || async {
-            let history = room_c.list_messages(blobs_c.clone()).await.unwrap_or_default();
+            let history = room_c.list_messages().await.unwrap_or_default();
             history.iter().any(|m| message_text(m) == Some("msg1 from A"))
                 && history.iter().any(|m| message_text(m) == Some("msg2 from B"))
         })
@@ -285,7 +285,7 @@ async fn three_peers_interleaved_join_chat_leave_rejoin() -> Result<()> {
     );
 
     // B's earlier message must still be visible to everyone else
-    let still_visible = room_a.list_messages(blobs_a.clone()).await?;
+    let still_visible = room_a.list_messages().await?;
     assert!(still_visible.iter().any(|m| message_text(m) == Some("msg2 from B")), "leaving must not erase message history");
 
     // A chats while B is away
@@ -317,7 +317,7 @@ async fn three_peers_interleaved_join_chat_leave_rejoin() -> Result<()> {
 
     assert!(
         wait_until_async(3000, 100, || async {
-            let history = room_b2.list_messages(blobs_b.clone()).await.unwrap_or_default();
+            let history = room_b2.list_messages().await.unwrap_or_default();
             ["msg1 from A", "msg2 from B", "msg3 from A while B is away"]
                 .iter()
                 .all(|text| history.iter().any(|m| message_text(m) == Some(text)))
@@ -404,11 +404,10 @@ async fn image_blob_content_syncs_correctly_to_late_joiners() -> Result<()> {
     assert!(
         wait_until_async(5000, 100, || {
             let room_b = &room_b;
-            let blobs_b = blobs_b.clone();
             let media_key_a = media_key_a.clone();
             async move {
                 room_b
-                    .get_media(&media_key_a, blobs_b)
+                    .get_media(&media_key_a)
                     .await
                     .ok()
                     .flatten()
@@ -419,7 +418,7 @@ async fn image_blob_content_syncs_correctly_to_late_joiners() -> Result<()> {
         "B should eventually be able to fetch the media blob"
     );
     let media_b = room_b
-        .get_media(&media_key_a, blobs_b.clone())
+        .get_media(&media_key_a)
         .await?
         .expect("B should have the media");
     assert_eq!(media_b, image_bytes, "B's media bytes must match exactly, not be truncated/corrupted");
@@ -443,11 +442,10 @@ async fn image_blob_content_syncs_correctly_to_late_joiners() -> Result<()> {
     assert!(
         wait_until_async(5000, 100, || {
             let room_c = &room_c;
-            let blobs_c = blobs_c.clone();
             let media_key_a = media_key_a.clone();
             async move {
                 room_c
-                    .get_media(&media_key_a, blobs_c)
+                    .get_media(&media_key_a)
                     .await
                     .ok()
                     .flatten()
@@ -458,7 +456,7 @@ async fn image_blob_content_syncs_correctly_to_late_joiners() -> Result<()> {
         "C should also eventually be able to fetch the media blob"
     );
     let media_c = room_c
-        .get_media(&media_key_a, blobs_c.clone())
+        .get_media(&media_key_a)
         .await?
         .expect("C should have the media");
     assert_eq!(media_c, image_bytes, "C's media bytes must also match exactly");
@@ -606,21 +604,21 @@ async fn full_component_state_audit_after_complex_flow() -> Result<()> {
 
     assert!(
         wait_until_async(3000, 100, || async {
-            !general_b.list_messages(blobs_b.clone()).await.unwrap_or_default().is_empty()
-                && !random_b.list_messages(blobs_b.clone()).await.unwrap_or_default().is_empty()
+            !general_b.list_messages().await.unwrap_or_default().is_empty()
+                && !random_b.list_messages().await.unwrap_or_default().is_empty()
         })
         .await,
         "both rooms' messages should sync"
     );
 
-    let general_history = general_b.list_messages(blobs_b.clone()).await?;
+    let general_history = general_b.list_messages().await?;
     assert!(general_history.iter().any(|m| message_text(m) == Some("general message")));
     assert!(
         !general_history.iter().any(|m| message_text(m) == Some("random message")),
         "random's message must not leak into general's history"
     );
 
-    let random_history = random_b.list_messages(blobs_b.clone()).await?;
+    let random_history = random_b.list_messages().await?;
     assert!(random_history.iter().any(|m| message_text(m) == Some("random message")));
     assert!(
         !random_history.iter().any(|m| message_text(m) == Some("general message")),
@@ -714,11 +712,10 @@ async fn multiple_rooms_and_call_rooms_all_discovered_after_rejoin() -> Result<(
         assert!(
             wait_until_async(3000, 100, || {
                 let room_b = &room_b;
-                let blobs_b = blobs_b.clone();
                 let marker = marker.clone();
                 async move {
                     room_b
-                        .list_messages(blobs_b)
+                        .list_messages()
                         .await
                         .unwrap_or_default()
                         .iter()
