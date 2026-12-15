@@ -6,9 +6,8 @@
   "permissions": [
     "core:default",
     "opener:default",
-    "dialog:default",
+    "dialog:allow-open",
     "updater:default",
-    "fs:allow-write-file",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
     "core:window:allow-minimize",

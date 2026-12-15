@@ -1,6 +1,9 @@
+use std::path::Path;
+
 use blabber_core::room::MessageView;
 use blabber_core::space::RoomInfo;
 use tauri::State;
+use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 use base64::{engine::general_purpose::STANDARD as base64_engine, Engine as _};
 
@@ -103,12 +106,46 @@ pub async fn get_media(
     room_id: Uuid,
     media_key: String,
 ) -> Result<Option<String>, String> {
+    Ok(media_bytes(&state, space_id, room_id, &media_key).await?.map(|b| base64_engine.encode(b)))
+}
+
+#[tauri::command]
+pub async fn save_media(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+    space_id: Uuid,
+    room_id: Uuid,
+    media_key: String,
+    filename: String,
+) -> Result<(), String> {
+    let bytes = media_bytes(&state, space_id, room_id, &media_key)
+        .await?
+        .ok_or("File not synced yet")?;
+    let name = Path::new(&filename).file_name().and_then(|n| n.to_str()).unwrap_or("file");
+
+    let mut builder = window.dialog().file().set_file_name(name);
+    #[cfg(desktop)]
+    {
+        builder = builder.set_parent(&window);
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    builder.save_file(move |path| {
+        let _ = tx.send(path);
+    });
+    let Some(path) = rx.await.stringify_err()? else { return Ok(()) };
+    tokio::fs::write(path.into_path().stringify_err()?, bytes).await.stringify_err()
+}
+
+async fn media_bytes(
+    state: &AppState,
+    space_id: Uuid,
+    room_id: Uuid,
+    media_key: &str,
+) -> Result<Option<Vec<u8>>, String> {
     let node_guard = state.node.lock().await;
     let node = require_node(&node_guard)?;
     let room = node.space(space_id).stringify_err()?.room(room_id).await.stringify_err()?;
-
-    let bytes = room.get_media(&media_key).await.stringify_err()?;
-    Ok(bytes.map(|b| base64_engine.encode(b)))
+    room.get_media(media_key).await.stringify_err()
 }
 
 #[tauri::command]

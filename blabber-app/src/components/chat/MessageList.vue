@@ -60,24 +60,11 @@ async function openFullImage(mediaKey: string, mime: string) {
   }
 }
 
-import { save } from '@tauri-apps/plugin-dialog';
-import { writeFile } from '@tauri-apps/plugin-fs';
-
 async function downloadFile(mediaKey: string, filename: string) {
   try {
-    const base64 = await store.getMedia(props.spaceId, props.roomId, mediaKey);
-    if (!base64) {
-      console.error('file content not available');
-      return;
-    }
-
-    const savePath = await save({ defaultPath: filename });
-    if (!savePath) return;
-
-    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-    await writeFile(savePath, bytes);
+    await store.saveMedia(props.spaceId, props.roomId, mediaKey, filename);
   } catch (e) {
-    console.error('failed to download file', e);
+    console.error('failed to save file', e);
   }
 }
 

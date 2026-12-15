@@ -376,6 +376,10 @@ export const useAppStore = defineStore('app', {
       return invoke<string | null>('get_media', { spaceId, roomId, mediaKey });
     },
 
+    async saveMedia(spaceId: string, roomId: string, mediaKey: string, filename: string) {
+      await invoke<void>('save_media', { spaceId, roomId, mediaKey, filename });
+    },
+
     async joinCallRoom(spaceId: string, roomId: string) {
       if (this.call?.room_id === roomId) {
         this.expandCall();
