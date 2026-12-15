@@ -7,3 +7,10 @@ flake.lock
 .idea/
 Cargo.lock
 *.iml
+
+# iOS build artifacts
+blabber-ios/Generated/BlabberFFI.xcframework/
+blabber-ios/Blabber.xcodeproj/
+blabber-ios/DerivedData/
+target/ios-xcframework/
+*.xcuserstate

@@ -1,0 +1,36 @@
+[package]
+name = "blabber-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "UniFFI bridge exposing blabber-core to the native iOS (Swift) app"
+
+[lib]
+name = "blabber_ffi"
+# staticlib: linked into the iOS device build.
+# cdylib: used on the simulator and by uniffi-bindgen to read metadata.
+# lib (rlib): lets the uniffi-bindgen binary in this crate link against us.
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+uniffi = { version = "0.29", features = ["cli"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
+anyhow = { workspace = true }
+thiserror = "2"
+uuid = { workspace = true }
+zeroize = { workspace = true }
+
+# blabber-core is always built WITHOUT its cpal-based `audio` feature (so the
+# Rust side cross-compiles for iOS without the AudioToolbox SDK). Only the iOS
+# target additionally turns on `ios-voice`: the real Opus codec plus the
+# cpal-free PCM bridge that the native AVAudioEngine backend drives. Every other
+# target (host validation builds) stays audio-free, keeping the desktop and
+# headless stacks untouched.
+[target.'cfg(target_os = "ios")'.dependencies]
+blabber-core = { path = "../blabber-core", default-features = false, features = ["ios-voice"] }
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+blabber-core = { path = "../blabber-core", default-features = false }

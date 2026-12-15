@@ -467,6 +467,80 @@ impl Drop for MeshActiveCall {
     }
 }
 
+/// A cpal-free active mesh call for native-mobile backends (the iOS
+/// AVAudioEngine voice layer). Compiled only under the `ios-voice` feature,
+/// which the desktop build never enables, so this is inert for every other
+/// target.
+///
+/// It shares the live `MeshVoiceChannel` with the node's (inert, stub-backed)
+/// `MeshActiveCall`: incoming peer audio is still decoded and jitter-buffered by
+/// the channel's per-peer tasks. This type only supplies the two hardware
+/// endpoints the desktop `SoundHandler` would otherwise own, as plain methods
+/// the foreign audio engine drives directly. All audio is mono f32 at the
+/// 48 kHz wire rate (see `voice_codec`).
+#[cfg(feature = "ios-voice")]
+pub struct IosActiveCall {
+    channel: MeshVoiceChannel,
+    encoder: StdMutex<VoiceEncoder>,
+    muted: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(feature = "ios-voice")]
+impl IosActiveCall {
+    /// Wraps a joined call's channel. Fails only if the Opus encoder cannot be
+    /// created.
+    pub fn start(channel: MeshVoiceChannel) -> Result<Self> {
+        Ok(Self {
+            channel,
+            encoder: StdMutex::new(VoiceEncoder::new()?),
+            muted: std::sync::atomic::AtomicBool::new(false),
+        })
+    }
+
+    /// Feeds captured microphone samples (mono f32, 48 kHz). Encodes each
+    /// complete 20 ms frame and broadcasts it to every peer; a leftover partial
+    /// frame is buffered inside the encoder for the next call. A no-op while
+    /// muted, so no audio leaves the device.
+    pub fn push_capture(&self, samples: &[f32]) {
+        if self.muted.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let Ok(mut encoder) = self.encoder.lock() else { return };
+        for packet in encoder.push(samples) {
+            self.channel.broadcast_packet(&packet);
+        }
+    }
+
+    /// Fills `out` (mono f32, 48 kHz) with every peer's audio mixed together.
+    /// Real-time safe: it zeroes `out` and then mixes without ever blocking — if
+    /// a receive task momentarily holds the peer buffers it yields silence for
+    /// that tick rather than stalling the audio render thread.
+    pub fn render_playback(&self, out: &mut [f32]) {
+        for s in out.iter_mut() {
+            *s = 0.0;
+        }
+        if let Ok(mut buffers) = self.channel.peer_buffers.try_lock() {
+            for buf in buffers.values_mut() {
+                buf.mix_into(out);
+            }
+        }
+    }
+
+    /// When muted, `push_capture` stops emitting, so peers hear nothing.
+    pub fn set_muted(&self, muted: bool) {
+        self.muted.store(muted, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn is_muted(&self) -> bool {
+        self.muted.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Tears down every peer connection for this call.
+    pub fn hang_up(&self) {
+        self.channel.close_all();
+    }
+}
+
 /// Maps Rooms to their Spaces
 pub type RoomSpaceMap = Arc<StdMutex<HashMap<Uuid, Uuid>>>;
 /// Node wide table of room id to live meshvoicechannel mapping

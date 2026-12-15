@@ -1,0 +1,361 @@
+import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
+
+/// A text room (mockup pages 4 and 5): header, message list, input bar, and
+/// the members drawer. Mirrors `ChatHeader` + `MessageList` + `MessageInput` +
+/// `MemberList`.
+struct ChatView: View {
+    @EnvironmentObject var service: BlabberService
+    @Environment(\.dismiss) private var dismiss
+    let spaceId: String
+    let roomId: String
+    let roomName: String
+
+    @State private var draft = ""
+    @State private var sending = false
+    @State private var photoItem: PhotosPickerItem?
+    @State private var showPhotoPicker = false
+    @State private var showFileImporter = false
+    @State private var showMembers = false
+    @State private var lightbox: UIImage?
+
+    private var messages: [MessageViewFfi] { service.messages(roomId) }
+
+    var body: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                header
+                PxLine()
+                MessageList(spaceId: spaceId, roomId: roomId, messages: messages, openImage: openImage)
+                    .background(Theme.chat)
+                PxLine()
+                inputBar
+            }
+            .pxFrame("segment")
+            .padding(.horizontal, 6)
+            .padding(.bottom, 20)
+
+            PxDrawer(isPresented: $showMembers) {
+                let count = service.members(spaceId).filter { !$0.isRelay }.count
+                let relays = service.members(spaceId).filter { $0.isRelay }.count
+                SectionTitle(text: "\(count) Members" + (relays > 0 ? " · \(relays) Relay\(relays > 1 ? "s" : "")" : ""),
+                             color: Theme.title)
+            } content: {
+                MemberList(spaceId: spaceId)
+            }
+
+            if let lightbox {
+                ZStack {
+                    Color.black.opacity(0.8).ignoresSafeArea()
+                    Image(uiImage: lightbox)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .padding(2)
+                        .pxFrame("media")
+                        .padding(16)
+                }
+                .onTapGesture { self.lightbox = nil }
+                .transition(.opacity)
+            }
+        }
+        .background(Theme.chat.ignoresSafeArea())
+        .ignoresSafeArea(.container, edges: .bottom)
+        .toolbar(.hidden, for: .navigationBar)
+        .task {
+            await service.setActiveRoom(spaceId: spaceId, roomId: roomId)
+            await service.loadMessages(spaceId: spaceId, roomId: roomId)
+            if ProcessInfo.processInfo.environment["BLABBER_UITEST_SCREEN"] == "members" {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                showMembers = true
+            }
+        }
+        .onDisappear { Task { await service.setActiveRoom(spaceId: nil, roomId: nil) } }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $photoItem, matching: .images)
+        .onChange(of: photoItem) { _, item in Task { await attach(item) } }
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { result in
+            if case let .success(url) = result { Task { await attachFile(url) } }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            Button { dismiss() } label: {
+                PxIcon("chevron-down").rotationEffect(.degrees(90))
+                    .frame(width: 38, height: 44, alignment: .leading)
+            }
+            .buttonStyle(PxPlainPressStyle())
+            .padding(.leading, 11)
+            PxIcon("hash")
+                .padding(.trailing, 6)
+            Text(roomName)
+                .font(Theme.font(20, bold: true))
+                .foregroundStyle(Theme.titleName)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            PxIconButton(icon: "users") { showMembers = true }
+                .frame(width: 44, height: 44)
+                .padding(.trailing, 5)
+        }
+        .frame(height: 60)
+    }
+
+    private var inputBar: some View {
+        HStack(spacing: 0) {
+            PxIconButton(icon: "image") { showPhotoPicker = true }
+                .frame(width: 44, height: 44)
+                .disabled(sending)
+            PxIconButton(icon: "paperclip") { showFileImporter = true }
+                .frame(width: 44, height: 44)
+                .disabled(sending)
+            PxTextField(placeholder: "", text: $draft, submitLabel: .send, onSubmit: send)
+                .padding(.leading, 3)
+                .padding(.trailing, 6)
+            Button(action: send) {
+                PxIcon("send", color: Theme.primaryFg)
+            }
+            .buttonStyle(PxButtonStyle(frame: "sendbutton", sound: false))
+            .disabled(sending)
+            .padding(.trailing, 9)
+        }
+        .padding(.leading, 6)
+        .frame(height: 76)
+    }
+
+    private func send() {
+        let text = draft.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty, !sending else { return }
+        draft = ""
+        Task { await service.sendMessage(spaceId: spaceId, roomId: roomId, content: text) }
+    }
+
+    private func openImage(_ mediaKey: String) {
+        Task {
+            if let data = await service.getMedia(spaceId: spaceId, roomId: roomId, mediaKey: mediaKey),
+               let img = UIImage(data: data) {
+                withAnimation { lightbox = img }
+            }
+        }
+    }
+
+    private func attach(_ item: PhotosPickerItem?) async {
+        guard let item else { return }
+        sending = true
+        defer { sending = false; photoItem = nil }
+        if let data = try? await item.loadTransferable(type: Data.self) {
+            let type = item.supportedContentTypes.first
+            let ext = type?.preferredFilenameExtension ?? "jpg"
+            let mime = type?.preferredMIMEType ?? "image/jpeg"
+            await service.sendImage(spaceId: spaceId, roomId: roomId, filename: "image.\(ext)", mime: mime, data: data)
+        }
+    }
+
+    private func attachFile(_ url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else { return }
+        sending = true
+        defer { sending = false }
+        let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        await service.sendFile(spaceId: spaceId, roomId: roomId, filename: url.lastPathComponent, mime: mime, data: data)
+    }
+}
+
+// MARK: - Messages
+
+/// Consecutive messages by one author, shown under a single name + time header.
+private struct MessageGroup: Identifiable {
+    let id: String
+    let author: String
+    let sentAt: UInt64
+    var items: [MessageViewFfi]
+}
+
+private struct MessageList: View {
+    @EnvironmentObject var service: BlabberService
+    let spaceId: String
+    let roomId: String
+    let messages: [MessageViewFfi]
+    let openImage: (String) -> Void
+
+    private var groups: [MessageGroup] {
+        var out: [MessageGroup] = []
+        for m in messages {
+            if let last = out.last, last.author == m.author {
+                out[out.count - 1].items.append(m)
+            } else {
+                out.append(MessageGroup(id: m.id, author: m.author, sentAt: m.sentAt, items: [m]))
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 16) {
+                    ForEach(groups) { group in
+                        GroupView(spaceId: spaceId, group: group, openImage: openImage)
+                            .id(group.id)
+                    }
+                    if messages.isEmpty {
+                        Text("No messages yet. Say hello!")
+                            .font(Theme.font(15))
+                            .foregroundStyle(Theme.mutedFg)
+                            .padding(.vertical, 32)
+                    }
+                    Color.clear.frame(height: 1).id("bottom")
+                }
+                .padding(.leading, 10)
+                .padding(.trailing, 12)
+                .padding(.top, 19)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: messages.count) { _, _ in
+                withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
+        }
+    }
+}
+
+private struct GroupView: View {
+    @EnvironmentObject var service: BlabberService
+    let spaceId: String
+    let group: MessageGroup
+    let openImage: (String) -> Void
+
+    private var own: Bool { service.member(spaceId: spaceId, authorId: group.author)?.isMe ?? false }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            if own { Spacer(minLength: 40) } else { avatar }
+            VStack(alignment: own ? .trailing : .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text(service.displayName(spaceId: spaceId, authorId: group.author))
+                        .font(Theme.font(15, bold: true))
+                        .foregroundStyle(own ? Theme.titleYou : Theme.titleName)
+                    Text(Self.time(group.sentAt))
+                        .font(Theme.font(13))
+                        .foregroundStyle(Theme.mutedFg)
+                }
+                .padding(.bottom, 5)
+                ForEach(group.items) { msg in
+                    MessageContentView(message: msg, own: own, openImage: openImage)
+                }
+            }
+            if own { avatar } else { Spacer(minLength: 40) }
+        }
+    }
+
+    private var avatar: some View {
+        let name = service.member(spaceId: spaceId, authorId: group.author)?.displayName
+            ?? service.displayName(spaceId: spaceId, authorId: group.author)
+        return PxAvatar(text: initials(name), own: own, size: 36, fontSize: 14)
+    }
+
+    private static let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.timeStyle = .short
+        f.dateStyle = .none
+        return f
+    }()
+
+    static func time(_ ms: UInt64) -> String {
+        formatter.string(from: Date(timeIntervalSince1970: TimeInterval(ms) / 1000))
+    }
+}
+
+private struct MessageContentView: View {
+    let message: MessageViewFfi
+    let own: Bool
+    let openImage: (String) -> Void
+
+    var body: some View {
+        switch message.content {
+        case .text(let text):
+            Text(text)
+                .font(Theme.font(16))
+                .foregroundStyle(own ? Theme.primaryFg : Theme.foreground)
+                .textSelection(.enabled)
+                .pxFrame(own ? "ownbubble" : "bubble")
+                .frame(maxWidth: 280, alignment: own ? .trailing : .leading)
+        case .image(let filename, _, let thumbnailBase64, let mediaKey):
+            Group {
+                if let data = Data(base64Encoded: thumbnailBase64), let ui = UIImage(data: data) {
+                    Image(uiImage: ui)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: 220, maxHeight: 220)
+                } else {
+                    Text(filename).font(Theme.font(15)).foregroundStyle(Theme.foreground)
+                }
+            }
+            .pxFrame(own ? "ownmedia" : "media")
+            .onTapGesture { openImage(mediaKey) }
+        case .file(let filename, _, let size, _):
+            HStack(spacing: 8) {
+                PxIcon("file", color: own ? Theme.primaryFg : Theme.foreground)
+                    .opacity(0.7)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(filename).font(Theme.font(15, bold: true)).lineLimit(1)
+                    Text(String(format: "%.1f KB", Double(size) / 1024))
+                        .font(Theme.font(13))
+                        .opacity(0.7)
+                }
+            }
+            .foregroundStyle(own ? Theme.primaryFg : Theme.foreground)
+            .pxFrame(own ? "ownbubble" : "bubble")
+        }
+    }
+}
+
+// MARK: - Members
+
+/// Members of a space (mockup page 5), sorted people first, relays last.
+private struct MemberList: View {
+    @EnvironmentObject var service: BlabberService
+    let spaceId: String
+
+    private var members: [MemberViewFfi] {
+        service.members(spaceId).sorted {
+            if $0.isRelay != $1.isRelay { return !$0.isRelay }
+            return $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(members, id: \.authorId) { m in
+                    HStack(spacing: 12) {
+                        ZStack(alignment: .bottomTrailing) {
+                            if m.isRelay {
+                                PxIcon("server", color: Theme.mutedFg)
+                                    .frame(width: 44, height: 44)
+                                    .pxFrame("avatar")
+                            } else {
+                                PxAvatar(text: initials(m.displayName), size: 44, fontSize: 14)
+                            }
+                            StatusDot(member: m)
+                                .offset(x: 4, y: 4)
+                        }
+                        (Text(m.displayName).foregroundColor(Theme.foreground)
+                         + Text(m.isMe ? " (you)" : m.isRelay ? " (relay)" : "").foregroundColor(Theme.mutedFg))
+                            .font(Theme.font(17))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                }
+                if members.isEmpty {
+                    Text("No members yet.")
+                        .font(Theme.font(15))
+                        .foregroundStyle(Theme.mutedFg)
+                }
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 12)
+            .padding(.top, 18)
+        }
+    }
+}

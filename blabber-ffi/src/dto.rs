@@ -1,0 +1,288 @@
+//! Plain data types crossing the FFI boundary, mirroring the structs the Vue
+//! frontend receives today (see `blabber-app/src-tauri`). UUIDs are passed as
+//! strings, matching the JSON the webview consumes.
+
+use std::collections::HashMap;
+
+use blabber_core::call_rooms::CallState;
+use blabber_core::events::AppEvent;
+use blabber_core::node::Snapshot;
+use blabber_core::presence::{ConnectionKind, MemberView};
+use blabber_core::room::{MessageContent, MessageView};
+use blabber_core::space::{Member, RoomInfo, SpaceSnapshot};
+
+// ---------------------------------------------------------------------------
+// Rooms & messages
+// ---------------------------------------------------------------------------
+
+#[derive(uniffi::Record, Clone)]
+pub struct RoomInfoFfi {
+    pub id: String,
+    pub name: String,
+}
+
+impl From<RoomInfo> for RoomInfoFfi {
+    fn from(r: RoomInfo) -> Self {
+        Self { id: r.id.to_string(), name: r.name }
+    }
+}
+
+#[derive(uniffi::Enum, Clone)]
+pub enum MessageContentFfi {
+    Text {
+        text: String,
+    },
+    Image {
+        filename: String,
+        mime: String,
+        thumbnail_base64: String,
+        media_key: String,
+    },
+    File {
+        filename: String,
+        mime: String,
+        size: u64,
+        media_key: String,
+    },
+}
+
+impl From<MessageContent> for MessageContentFfi {
+    fn from(c: MessageContent) -> Self {
+        match c {
+            MessageContent::Text { text } => Self::Text { text },
+            MessageContent::Image { filename, mime, thumbnail_base64, media_key } => {
+                Self::Image { filename, mime, thumbnail_base64, media_key }
+            }
+            MessageContent::File { filename, mime, size, media_key } => {
+                Self::File { filename, mime, size, media_key }
+            }
+        }
+    }
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct MessageViewFfi {
+    pub id: String,
+    pub author: String,
+    pub sent_at: u64,
+    pub content: MessageContentFfi,
+}
+
+impl From<MessageView> for MessageViewFfi {
+    fn from(m: MessageView) -> Self {
+        Self {
+            id: m.id.to_string(),
+            author: m.message.author,
+            sent_at: m.message.sent_at,
+            content: m.message.content.into(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Members & presence
+// ---------------------------------------------------------------------------
+
+#[derive(uniffi::Enum, Clone, Copy)]
+pub enum ConnectionKindFfi {
+    Direct,
+    Relayed,
+    Unknown,
+}
+
+impl From<ConnectionKind> for ConnectionKindFfi {
+    fn from(c: ConnectionKind) -> Self {
+        match c {
+            ConnectionKind::Direct => Self::Direct,
+            ConnectionKind::Relayed => Self::Relayed,
+            ConnectionKind::Unknown => Self::Unknown,
+        }
+    }
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct MemberViewFfi {
+    pub author_id: String,
+    pub endpoint_id: String,
+    pub display_name: String,
+    pub joined_at: u64,
+    pub is_relay: bool,
+    pub is_me: bool,
+    pub online: bool,
+    pub connection: ConnectionKindFfi,
+}
+
+impl From<MemberView> for MemberViewFfi {
+    fn from(v: MemberView) -> Self {
+        let Member { author_id, endpoint_id, display_name, joined_at, is_relay } = v.member;
+        Self {
+            author_id,
+            endpoint_id,
+            display_name,
+            joined_at,
+            is_relay,
+            is_me: v.is_me,
+            online: v.online,
+            connection: v.connection.into(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Calls
+// ---------------------------------------------------------------------------
+
+#[derive(uniffi::Record, Clone)]
+pub struct CallStateFfi {
+    pub space_id: String,
+    pub room_id: String,
+    pub muted: bool,
+}
+
+impl From<CallState> for CallStateFfi {
+    fn from(c: CallState) -> Self {
+        Self {
+            space_id: c.space_id.to_string(),
+            room_id: c.room_id.to_string(),
+            muted: c.muted,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Spaces & snapshot
+// ---------------------------------------------------------------------------
+
+#[derive(uniffi::Record, Clone)]
+pub struct SpaceInfoFfi {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct SpaceSnapshotFfi {
+    pub id: String,
+    pub name: String,
+    pub rooms: Vec<RoomInfoFfi>,
+    pub call_rooms: Vec<RoomInfoFfi>,
+    pub members: Vec<MemberViewFfi>,
+    /// room_id (string) -> endpoint ids currently in that call room.
+    pub participants: HashMap<String, Vec<String>>,
+}
+
+impl From<SpaceSnapshot> for SpaceSnapshotFfi {
+    fn from(s: SpaceSnapshot) -> Self {
+        Self {
+            id: s.id.to_string(),
+            name: s.name,
+            rooms: s.rooms.into_iter().map(Into::into).collect(),
+            call_rooms: s.call_rooms.into_iter().map(Into::into).collect(),
+            members: s.members.into_iter().map(Into::into).collect(),
+            participants: s
+                .participants
+                .into_iter()
+                .map(|(room_id, members)| (room_id.to_string(), members))
+                .collect(),
+        }
+    }
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct SnapshotFfi {
+    pub spaces: Vec<SpaceSnapshotFfi>,
+    pub call: Option<CallStateFfi>,
+    /// room ids (strings) with unread messages.
+    pub unread: Vec<String>,
+    pub online: bool,
+}
+
+impl From<Snapshot> for SnapshotFfi {
+    fn from(s: Snapshot) -> Self {
+        Self {
+            spaces: s.spaces.into_iter().map(Into::into).collect(),
+            call: s.call.map(Into::into),
+            unread: s.unread.into_iter().map(|u| u.to_string()).collect(),
+            online: s.online,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Events (mirrors blabber_core::events::AppEvent)
+// ---------------------------------------------------------------------------
+
+#[derive(uniffi::Enum, Clone)]
+pub enum AppEventFfi {
+    NewMessage { space_id: String, room_id: String, message: MessageViewFfi },
+    RoomUnreadChanged { space_id: String, room_id: String, unread: bool },
+    OnlineChanged { online: bool },
+    MemberChanged { space_id: String, member: MemberViewFfi },
+    MemberLeft { space_id: String, author_id: String },
+    NewRoom { space_id: String, room_id: String, room_name: String },
+    NewCallRoom { space_id: String, room_id: String, room_name: String },
+    NewCallParticipant { space_id: String, room_id: String, endpoint_id: String },
+    CallParticipantLeft { space_id: String, room_id: String, endpoint_id: String },
+    SpaceAdded { space_id: String, space_name: String },
+    SpaceRemoved { space_id: String },
+    CallStateChanged { call: Option<CallStateFfi> },
+}
+
+impl From<AppEvent> for AppEventFfi {
+    fn from(e: AppEvent) -> Self {
+        match e {
+            AppEvent::NewMessage { space_id, room_id, message } => Self::NewMessage {
+                space_id: space_id.to_string(),
+                room_id: room_id.to_string(),
+                message: message.into(),
+            },
+            AppEvent::RoomUnreadChanged { space_id, room_id, unread } => Self::RoomUnreadChanged {
+                space_id: space_id.to_string(),
+                room_id: room_id.to_string(),
+                unread,
+            },
+            AppEvent::OnlineChanged { online } => Self::OnlineChanged { online },
+            AppEvent::MemberChanged { space_id, member } => Self::MemberChanged {
+                space_id: space_id.to_string(),
+                member: member.into(),
+            },
+            AppEvent::MemberLeft { space_id, author_id } => Self::MemberLeft {
+                space_id: space_id.to_string(),
+                author_id,
+            },
+            AppEvent::NewRoom { space_id, room_id, room_name } => Self::NewRoom {
+                space_id: space_id.to_string(),
+                room_id: room_id.to_string(),
+                room_name,
+            },
+            AppEvent::NewCallRoom { space_id, room_id, room_name } => Self::NewCallRoom {
+                space_id: space_id.to_string(),
+                room_id: room_id.to_string(),
+                room_name,
+            },
+            AppEvent::NewCallParticipant { space_id, room_id, endpoint_id } => {
+                Self::NewCallParticipant {
+                    space_id: space_id.to_string(),
+                    room_id: room_id.to_string(),
+                    endpoint_id,
+                }
+            }
+            AppEvent::CallParticipantLeft { space_id, room_id, endpoint_id } => {
+                Self::CallParticipantLeft {
+                    space_id: space_id.to_string(),
+                    room_id: room_id.to_string(),
+                    endpoint_id,
+                }
+            }
+            AppEvent::SpaceAdded { space_id, space_name } => Self::SpaceAdded {
+                space_id: space_id.to_string(),
+                space_name,
+            },
+            AppEvent::SpaceRemoved { space_id } => Self::SpaceRemoved {
+                space_id: space_id.to_string(),
+            },
+            AppEvent::CallStateChanged { call } => Self::CallStateChanged {
+                call: call.map(Into::into),
+            },
+        }
+    }
+}

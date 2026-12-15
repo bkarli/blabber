@@ -16,9 +16,9 @@ pub mod sound;
 #[path = "sound_stub.rs"]
 pub mod sound;
 
-#[cfg(feature = "audio")]
+#[cfg(any(feature = "audio", feature = "opus"))]
 pub mod voice_codec;
-#[cfg(not(feature = "audio"))]
+#[cfg(not(any(feature = "audio", feature = "opus")))]
 #[path = "voice_codec_stub.rs"]
 pub mod voice_codec;
 

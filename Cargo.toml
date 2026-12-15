@@ -3,7 +3,8 @@ resolver = "2"
 members = [
   "blabber-core",
   "blabber-app/src-tauri",
-  "blabber-root"]
+  "blabber-root",
+  "blabber-ffi"]
 
 
 [workspace.dependencies]

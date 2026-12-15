@@ -37,6 +37,10 @@ nnnoiseless = { version = "0.5", default-features = false, optional = true }
 default = ["audio"]
 opus = ["dep:opus"]
 audio = ["dep:cpal", "dep:symphonia", "dep:opus", "dep:nnnoiseless"]
+# Native-mobile voice: real Opus codec + a cpal-free PCM bridge (IosActiveCall),
+# enabled only by blabber-ffi when it is built for the iOS target. Pulls in
+# `opus` but none of the desktop audio stack, so the desktop build is unaffected.
+ios-voice = ["opus"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

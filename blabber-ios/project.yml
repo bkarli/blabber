@@ -1,0 +1,43 @@
+# XcodeGen spec for the native iOS app. Generate the project with:
+#   cd blabber-ios && xcodegen generate
+# Requires BlabberFFI.xcframework + blabber_ffi.swift in Generated/
+# (produced by ../scripts/build-ios-xcframework.sh).
+name: Blabber
+options:
+  bundleIdPrefix: com.blabber
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # Set your signing team here for on-device builds (not needed for Simulator).
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  Blabber:
+    type: application
+    platform: iOS
+    sources:
+      - path: Blabber
+      - path: Generated/blabber_ffi.swift
+    dependencies:
+      # Static-lib xcframework: link, don't embed.
+      - framework: Generated/BlabberFFI.xcframework
+        embed: false
+      # Frameworks the Rust/iroh/ring static lib links against on iOS.
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: Network.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.blabber.app
+        INFOPLIST_FILE: Blabber/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # Rust static lib has no bitcode; avoid validation issues.
+        ENABLE_BITCODE: NO
