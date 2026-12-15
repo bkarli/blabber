@@ -1,7 +1,9 @@
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use iroh::EndpointId;
 use iroh_blobs::store::fs::FsStore;
 use iroh_docs::api::protocol::{AddrInfoOptions, ShareMode};
 use iroh_docs::api::Doc;
@@ -17,6 +19,7 @@ use zeroize::Zeroizing;
 
 use crate::call_rooms::CallRoom;
 use crate::invite::{Invite, RelayInvite};
+use crate::presence::{MemberView, Presence};
 use crate::room::Room;
 use crate::sealed_doc::{self, Change, SealedDoc};
 use crate::{AppEvent, Node};
@@ -108,6 +111,7 @@ pub struct Space {
     pub rooms: Arc<Mutex<Vec<Room>>>,
     pub call_rooms: Arc<Mutex<Vec<CallRoom>>>,
     pub member_cache: Arc<Mutex<Vec<Member>>>,
+    online: Arc<StdMutex<HashSet<EndpointId>>>,
 
     /// Every background watcher of this space and its rooms, kept so `leave`
     /// can stop them instead of leaking them detached.
@@ -218,6 +222,7 @@ impl Space {
             rooms: Default::default(),
             call_rooms: Default::default(),
             member_cache: Default::default(),
+            online: Default::default(),
             watch_handles: Default::default(),
         }
     }
@@ -341,7 +346,7 @@ impl Space {
         Ok(members)
     }
 
-    async fn member_joined(&self, member: Member, events: &broadcast::Sender<AppEvent>) {
+    async fn member_joined(&self, member: Member, events: &broadcast::Sender<AppEvent>, presence: &Presence) {
         {
             let mut cache = self.member_cache.lock().await;
             match cache.iter_mut().find(|m| m.author_id == member.author_id) {
@@ -349,7 +354,50 @@ impl Space {
                 None => cache.push(member.clone()),
             }
         }
-        let _ = events.send(AppEvent::NewMember { space_id: self.id, member });
+        let member = self.member_view(member, presence);
+        let _ = events.send(AppEvent::MemberChanged { space_id: self.id, member });
+    }
+
+    pub async fn members(&self, presence: &Presence) -> Vec<MemberView> {
+        let cache = self.member_cache.lock().await.clone();
+        cache.into_iter().map(|m| self.member_view(m, presence)).collect()
+    }
+
+    pub(crate) fn online_endpoints(&self) -> Vec<EndpointId> {
+        self.online.lock().unwrap().iter().copied().collect()
+    }
+
+    pub(crate) async fn member_by_endpoint(&self, endpoint: EndpointId, presence: &Presence) -> Option<MemberView> {
+        let endpoint = endpoint.to_string();
+        let member = self.member_cache.lock().await.iter().find(|m| m.endpoint_id == endpoint).cloned()?;
+        Some(self.member_view(member, presence))
+    }
+
+    fn member_view(&self, member: Member, presence: &Presence) -> MemberView {
+        let online = member
+            .endpoint_id
+            .parse::<EndpointId>()
+            .is_ok_and(|id| self.online.lock().unwrap().contains(&id));
+        presence.view(member, online)
+    }
+
+    async fn set_online(
+        &self,
+        endpoint: EndpointId,
+        online: bool,
+        events: &broadcast::Sender<AppEvent>,
+        presence: &Presence,
+    ) {
+        let changed = {
+            let mut set = self.online.lock().unwrap();
+            if online { set.insert(endpoint) } else { set.remove(&endpoint) }
+        };
+        if !changed {
+            return;
+        }
+        if let Some(member) = self.member_by_endpoint(endpoint, presence).await {
+            let _ = events.send(AppEvent::MemberChanged { space_id: self.id, member });
+        }
     }
 
     async fn member_left(&self, author_id: String, events: &broadcast::Sender<AppEvent>) {
@@ -556,17 +604,17 @@ impl Space {
     /// already in its doc and then live changes, so there's no separate
     /// catch-up step: this replaces `sync_rooms`, `sync_call_rooms`,
     /// `watch_members` and `watch_info`.
-    pub async fn watch(&self, events: broadcast::Sender<AppEvent>) -> Result<()> {
+    pub async fn watch(&self, events: broadcast::Sender<AppEvent>, presence: Presence) -> Result<()> {
         self.member_cache.lock().await.clear();
 
         let mut handles = vec![
-            self.watch_presence(events.clone()).await?,
-            self.watch_relay_members(events.clone()).await?,
+            self.watch_presence(events.clone(), presence.clone()).await?,
+            self.watch_relay_members(events.clone(), presence.clone()).await?,
         ];
 
         match &self.sealed {
             Some(sealed) => {
-                handles.push(self.watch_members(sealed, events.clone()).await?);
+                handles.push(self.watch_members(sealed, events.clone(), presence).await?);
                 handles.push(self.watch_rooms(sealed, events.clone()).await?);
                 handles.push(self.watch_call_rooms(sealed, events).await?);
             }
@@ -581,13 +629,19 @@ impl Space {
     }
 
     /// Sealed member records: joins, updates and tombstones.
-    async fn watch_members(&self, sealed: &Sealed, events: broadcast::Sender<AppEvent>) -> Result<JoinHandle<()>> {
+    async fn watch_members(
+        &self,
+        sealed: &Sealed,
+        events: broadcast::Sender<AppEvent>,
+        presence: Presence,
+    ) -> Result<JoinHandle<()>> {
         let space = self.clone();
         sealed
             .members
             .watch(format!("{}/members", self.name), MEMBER_PREFIX, move |entry, change| {
                 let space = space.clone();
                 let events = events.clone();
+                let presence = presence.clone();
                 async move {
                     match change {
                         Change::Deleted => {
@@ -597,7 +651,7 @@ impl Space {
                         }
                         Change::Put(plaintext) => {
                             if let Some(member) = decode_member(&entry, MEMBER_PREFIX, &plaintext) {
-                                space.member_joined(member, &events).await;
+                                space.member_joined(member, &events, &presence).await;
                             }
                         }
                     }
@@ -607,12 +661,13 @@ impl Space {
     }
 
     /// Relays' cleartext presence entries. Watched by everyone, relays included.
-    async fn watch_relay_members(&self, events: broadcast::Sender<AppEvent>) -> Result<JoinHandle<()>> {
+    async fn watch_relay_members(&self, events: broadcast::Sender<AppEvent>, presence: Presence) -> Result<JoinHandle<()>> {
         let space = self.clone();
         let label = format!("{}/relays", self.name);
         sealed_doc::watch_available(self.members.clone(), self.blobs.clone(), label, RELAY_PREFIX, move |entry| {
             let space = space.clone();
             let events = events.clone();
+            let presence = presence.clone();
             async move {
                 if entry.content_len() == 0 {
                     if let Some(author) = own_key_author(&entry, RELAY_PREFIX) {
@@ -622,7 +677,7 @@ impl Space {
                 }
                 let Ok(bytes) = space.blobs.blobs().get_bytes(entry.content_hash()).await else { return };
                 if let Some(member) = decode_member(&entry, RELAY_PREFIX, &bytes) {
-                    space.member_joined(member, &events).await;
+                    space.member_joined(member, &events, &presence).await;
                 }
             }
         })
@@ -631,24 +686,20 @@ impl Space {
 
     /// Online/offline: gossip neighbours of the members doc. These aren't
     /// entries, so this is the one place that needs the raw event stream.
-    async fn watch_presence(&self, events: broadcast::Sender<AppEvent>) -> Result<JoinHandle<()>> {
-        let space_id = self.id;
+    async fn watch_presence(&self, events: broadcast::Sender<AppEvent>, presence: Presence) -> Result<JoinHandle<()>> {
+        let space = self.clone();
         let label = format!("{}/presence", self.name);
         sealed_doc::watch_doc(self.members.clone(), label, move |event| {
+            let space = space.clone();
             let events = events.clone();
+            let presence = presence.clone();
             async move {
-                let event = match event {
-                    LiveEvent::NeighborUp(peer) => AppEvent::MemberOnline {
-                        space_id,
-                        endpoint_id: peer.to_string(),
-                    },
-                    LiveEvent::NeighborDown(peer) => AppEvent::MemberOffline {
-                        space_id,
-                        endpoint_id: peer.to_string(),
-                    },
+                let (peer, online) = match event {
+                    LiveEvent::NeighborUp(peer) => (peer, true),
+                    LiveEvent::NeighborDown(peer) => (peer, false),
                     _ => return,
                 };
-                let _ = events.send(event);
+                space.set_online(peer, online, &events, &presence).await;
             }
         })
         .await

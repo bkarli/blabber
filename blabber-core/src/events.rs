@@ -1,6 +1,6 @@
 // Events for the Frontend
 use uuid::Uuid;
-use crate::{call_rooms::CallState, room::Message, space::Member};
+use crate::{call_rooms::CallState, presence::MemberView, room::Message};
 use serde::{Serialize, Deserialize};
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -11,9 +11,9 @@ pub enum AppEvent {
         room_id: Uuid,
         message: Message
     },
-    NewMember { // emitted for new member/relay and an existing ones record being updated
+    MemberChanged {
         space_id: Uuid,
-        member: Member,
+        member: MemberView,
     },
     MemberLeft { // emitted on tombstone entry
         space_id: Uuid,
@@ -37,14 +37,6 @@ pub enum AppEvent {
     CallParticipantLeft { // sent on leaving (self or others) when connection actually is dropped.
         space_id: Uuid,
         room_id: Uuid,
-        endpoint_id: String,
-    },
-    MemberOnline { // gossip swarm neighbor for the members doc came up
-        space_id: Uuid,
-        endpoint_id: String,
-    },
-    MemberOffline { // gossip swarm neighbor for the members doc went down
-        space_id: Uuid,
         endpoint_id: String,
     },
     SpaceAdded { // a space created, joined or loaded into node

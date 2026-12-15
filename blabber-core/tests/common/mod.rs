@@ -33,6 +33,7 @@ pub async fn make_node(name: &str) -> Result<(Node, TempDir)> {
     node.create_gossip().await?;
     node.create_docs_engine().await?;
     node.create_router().await?;
+    node.start_presence()?;
     Ok((node, dir))
 }
 
@@ -94,7 +95,7 @@ pub async fn share_call_space(nodes: &[&Node], room_id: Uuid) -> Result<Vec<Spac
     for (node, joined) in nodes.iter().zip(&spaces) {
         let blobs = node.blobs.as_ref().unwrap();
         let synced = wait_until_async(10000, 100, || async move {
-            let Ok(members) = joined.list_members(blobs).await else { return false };
+            let Ok(members) = joined.list_members().await else { return false };
             endpoint_ids.iter().all(|id| members.iter().any(|m| &m.endpoint_id == id))
         })
         .await;

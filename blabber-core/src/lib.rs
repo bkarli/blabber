@@ -28,6 +28,7 @@ pub mod call_rooms;
 pub mod room;
 pub mod storage;
 pub mod registry;
+pub mod presence;
 
 pub use identity::Identity;
 pub use node::Node;

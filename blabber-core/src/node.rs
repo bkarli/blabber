@@ -8,6 +8,7 @@ use iroh_blobs::{ALPN as BLOBS_ALPN, BlobsProtocol};
 use iroh_docs::{protocol::Docs, AuthorId, ALPN as DOCS_ALPN};
 use iroh_gossip::{Gossip, ALPN as GOSSIP_ALPN};
 use tokio::sync::broadcast;
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -15,6 +16,7 @@ use crate::call_rooms::CallState;
 use crate::channel::MeshActiveCall;
 use crate::events::AppEvent;
 use crate::invite::{Invite, RelayInvite};
+use crate::presence::{classify_connection, MemberView, Presence};
 use crate::registry::SpaceRegistry;
 use crate::space::Space;
 use crate::storage::NodeStorage;
@@ -42,6 +44,8 @@ pub struct Node {
     /// sound effects into one output stream
     pub sound: Arc<crate::sound::SoundHandler>,
     current_call: StdMutex<Option<CurrentCall>>,
+    presence: Presence,
+    presence_task: Option<JoinHandle<()>>,
 }
 
 struct CurrentCall {
@@ -53,6 +57,7 @@ struct CurrentCall {
 impl Node {
     pub fn new(identity: Identity) -> Self {
         let (events, _) = broadcast::channel(256);
+        let local = SecretKey::from_bytes(identity.secret.as_bytes()).public();
         Self {
             identity,
             storage: None,
@@ -67,7 +72,35 @@ impl Node {
             room_spaces: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             sound: Arc::new(crate::sound::SoundHandler::new()),
             current_call: StdMutex::new(None),
+            presence: Presence::new(local),
+            presence_task: None,
         }
+    }
+
+    pub fn presence(&self) -> &Presence {
+        &self.presence
+    }
+
+    pub async fn members(&self, space_id: Uuid) -> Result<Vec<MemberView>> {
+        Ok(self.space(space_id)?.members(&self.presence).await)
+    }
+
+    pub fn start_presence(&mut self) -> Result<()> {
+        if self.presence_task.is_some() {
+            return Ok(());
+        }
+        let endpoint = self.require_endpoint()?.clone();
+        let spaces = self.spaces.clone();
+        let presence = self.presence.clone();
+        let events = self.events.clone();
+        self.presence_task = Some(tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(PRESENCE_POLL_INTERVAL);
+            loop {
+                ticker.tick().await;
+                refresh_connections(&endpoint, &spaces, &presence, &events).await;
+            }
+        }));
+        Ok(())
     }
 
     /// Points this node at its state under `data_dir`. Has to run
@@ -207,7 +240,7 @@ impl Node {
     /// rooms). Each one first delivers what's already in its doc, so there's
     /// no separate catch-up step.
     async fn watch_space(&self, space: &Space) -> Result<()> {
-        space.watch(self.events.clone()).await
+        space.watch(self.events.clone(), self.presence.clone()).await
     }
 
     /// start of the create new space flow. Generates space id and per space author.
@@ -222,7 +255,7 @@ impl Node {
         let space = Space::new(docs, blobs, space_id, author, endpoint_id, self.identity.display_name.clone(), name).await?;
 
         // announce the space before watching it: the watchers emit NewRoom /
-        // NewMember right away, and the UI should already know the space then
+        // MemberChanged right away, and the UI should already know the space then
         self.add_space(&space);
         self.watch_space(&space).await?;
         Ok(space)
@@ -344,6 +377,9 @@ impl Node {
     }
 
     pub async fn shutdown(self) -> Result<()> {
+        if let Some(task) = &self.presence_task {
+            task.abort();
+        }
         self.leave_call().await;
         if let Some(router) = self.router {
             router
@@ -368,6 +404,7 @@ impl Node {
         self.create_blobs().await?;
         self.create_docs_engine().await?;
         self.create_router().await?;
+        self.start_presence()?;
         Ok(())
     }
 
@@ -555,6 +592,29 @@ impl Node {
     }
 }
 
+const PRESENCE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
+async fn refresh_connections(
+    endpoint: &Endpoint,
+    spaces: &SpaceRegistry,
+    presence: &Presence,
+    events: &broadcast::Sender<AppEvent>,
+) {
+    let spaces = spaces.list();
+    let endpoints: std::collections::HashSet<_> = spaces.iter().flat_map(|s| s.online_endpoints()).collect();
+    for id in endpoints {
+        let kind = classify_connection(endpoint, id).await;
+        if !presence.connections.set(id, kind) {
+            continue;
+        }
+        for space in &spaces {
+            if let Some(member) = space.member_by_endpoint(id, presence).await {
+                let _ = events.send(AppEvent::MemberChanged { space_id: space.id(), member });
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -562,7 +622,7 @@ mod tests {
     use tempfile::tempdir;
 
     #[tokio::test]
-    async fn watch_members_emits_new_member_event_for_new_entry() -> Result<()> {
+    async fn watch_members_emits_member_changed_event_for_new_entry() -> Result<()> {
         let identity = crate::identity::Identity::new("Alice");
         let mut node = Node::new(identity);
         let dir = tempdir().context("failed to create tempdir")?;
@@ -586,7 +646,7 @@ mod tests {
         let found = tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
                 match events.recv().await {
-                    Ok(AppEvent::NewMember { member, .. }) if member.display_name == "Bob" => {
+                    Ok(AppEvent::MemberChanged { member, .. }) if member.member.display_name == "Bob" => {
                         return true;
                     }
                     Ok(_) => continue,
@@ -597,7 +657,7 @@ mod tests {
         .await
         .unwrap_or(false);
 
-        assert!(found, "expected a NewMember event with display_name \"Bob\"");
+        assert!(found, "expected a MemberChanged event with display_name \"Bob\"");
         Ok(())
     }
 

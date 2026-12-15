@@ -19,7 +19,12 @@ export interface Member {
   joined_at: number;
   /** True for a blabber-root blind relay's own presence entry, never a real human member. */
   is_relay: boolean;
+  is_me: boolean;
+  online: boolean;
+  connection: ConnectionKind;
 }
+
+export type ConnectionKind = 'direct' | 'relayed' | 'unknown';
 
 export interface RoomInfo {
   id: string;
@@ -44,14 +49,12 @@ export interface Message {
 
 export type AppEvent =
   | { type: 'NewMessage'; space_id: string; room_id: string; message: Message }
-  | { type: 'NewMember'; space_id: string; member: Member }
+  | { type: 'MemberChanged'; space_id: string; member: Member }
   | { type: 'MemberLeft'; space_id: string; author_id: string }
   | { type: 'NewRoom'; space_id: string; room_id: string; room_name: string }
   | { type: 'NewCallRoom'; space_id: string; room_id: string; room_name: string }
   | { type: 'NewCallParticipant'; space_id: string; room_id: string; endpoint_id: string }
   | { type: 'CallParticipantLeft'; space_id: string; room_id: string; endpoint_id: string }
-  | { type: 'MemberOnline'; space_id: string; endpoint_id: string }
-  | { type: 'MemberOffline'; space_id: string; endpoint_id: string }
   | { type: 'SpaceAdded'; space_id: string; space_name: string }
   | { type: 'SpaceRemoved'; space_id: string }
   | { type: 'CallStateChanged'; call: CallState | null };
@@ -76,8 +79,6 @@ export const useAppStore = defineStore('app', {
     call: null as CallState | null,
     callViewMode: 'fullscreen' as 'fullscreen' | 'minimized',
     participantsByRoom: {} as Record<string, string[]>,
-    onlineEndpointsBySpace: {} as Record<string, string[]>,
-    connectionTypesBySpace: {} as Record<string, Record<string, 'direct' | 'relayed' | 'unknown'>>,
     initialized: false,
   }),
 
@@ -90,10 +91,6 @@ export const useAppStore = defineStore('app', {
     participantsFor: (state) => (roomId: string) => state.participantsByRoom[roomId] ?? [],
     callParticipants: (state) => (state.call ? state.participantsByRoom[state.call.room_id] ?? [] : []),
     isMuted: (state) => state.call?.muted ?? false,
-    isOnline: (state) => (spaceId: string, endpointId: string) =>
-      (state.onlineEndpointsBySpace[spaceId] ?? []).includes(endpointId),
-    connectionTypeFor: (state) => (spaceId: string, endpointId: string) =>
-      state.connectionTypesBySpace[spaceId]?.[endpointId] ?? 'unknown',
 
     myAuthorIdFor: (state) => (spaceId: string) => state.myAuthorIdBySpace[spaceId] ?? null,
 
@@ -142,8 +139,8 @@ export const useAppStore = defineStore('app', {
 
         if (payload.type === 'NewMessage') {
           this.handleNewMessage(payload);
-        } else if (payload.type === 'NewMember') {
-          this.handleNewMember(payload);
+        } else if (payload.type === 'MemberChanged') {
+          this.handleMemberChanged(payload);
         } else if (payload.type === 'MemberLeft') {
           this.handleMemberLeft(payload);
         } else if (payload.type === 'NewRoom') {
@@ -154,10 +151,6 @@ export const useAppStore = defineStore('app', {
           this.handleNewCallParticipant(payload);
         } else if (payload.type === 'CallParticipantLeft') {
           this.handleCallParticipantLeft(payload);
-        } else if (payload.type === 'MemberOnline') {
-          this.handleMemberOnline(payload);
-        } else if (payload.type === 'MemberOffline') {
-          this.handleMemberOffline(payload);
         } else if (payload.type === 'SpaceAdded') {
           this.replaceOrAddSpace({ id: payload.space_id, name: payload.space_name });
         } else if (payload.type === 'SpaceRemoved') {
@@ -166,19 +159,6 @@ export const useAppStore = defineStore('app', {
           this.call = payload.call;
         }
       });
-    },
-
-    handleMemberOnline({ space_id, endpoint_id }: { space_id: string; endpoint_id: string }) {
-      const online = (this.onlineEndpointsBySpace[space_id] ??= []);
-      if (!online.includes(endpoint_id)) {
-        online.push(endpoint_id);
-      }
-    },
-
-    handleMemberOffline({ space_id, endpoint_id }: { space_id: string; endpoint_id: string }) {
-      if (this.onlineEndpointsBySpace[space_id]) {
-        this.onlineEndpointsBySpace[space_id] = this.onlineEndpointsBySpace[space_id].filter((id) => id !== endpoint_id);
-      }
     },
 
     handleNewCallRoom({ space_id, room_id, room_name }: { space_id: string; room_id: string; room_name: string }) {
@@ -231,7 +211,7 @@ export const useAppStore = defineStore('app', {
       }
     },
 
-    handleNewMember({ space_id, member }: { space_id: string; member: Member }) {
+    handleMemberChanged({ space_id, member }: { space_id: string; member: Member }) {
       const list = (this.membersBySpace[space_id] ??= []);
       const existingIndex = list.findIndex((m) => m.author_id === member.author_id);
       if (existingIndex >= 0) {
@@ -453,17 +433,6 @@ export const useAppStore = defineStore('app', {
         merged.set(member.author_id, member);
       }
       this.membersBySpace[spaceId] = Array.from(merged.values());
-    },
-
-    async loadConnectionTypes(spaceId: string) {
-      try {
-        this.connectionTypesBySpace[spaceId] = await invoke<Record<string, 'direct' | 'relayed' | 'unknown'>>(
-          'list_connection_types',
-          { spaceId }
-        );
-      } catch (e) {
-        console.error('failed to load connection types', e);
-      }
     },
   },
 });

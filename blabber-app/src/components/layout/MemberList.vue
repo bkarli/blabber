@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { initials } from '@/lib/utils';
 import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
-import { computed, onMounted, onUnmounted } from 'vue';
+import { computed } from 'vue';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { useAppStore, type Member } from '@/stores/app';
 import PxIcon from '@/components/pixel/PxIcon.vue';
-
-const CONNECTION_POLL_INTERVAL_MS = 5000;
 
 const props = defineProps<{ spaceId: string }>();
 const store = useAppStore();
@@ -22,36 +20,14 @@ const members = computed(() =>
 const humanCount = computed(() => members.value.filter((m) => !m.is_relay).length);
 const relayCount = computed(() => members.value.filter((m) => m.is_relay).length);
 
-
-function isYou(authorId: string) {
-  return authorId === store.myAuthorIdFor(props.spaceId);
-}
-
-// gossip's NeighborUp/NeighborDown can only report on remote peers, never on
-// yourself, so store.isOnline never covers own entry
-function isOnline(member: Member) {
-  return store.isOnline(props.spaceId, member.endpoint_id) || isYou(member.author_id);
-}
-
-// connection type has no push event, poll while this
-// list is actually visible, scoped to this component's lifecycle.
-let connectionPollHandle: ReturnType<typeof setInterval> | undefined;
-onMounted(() => {
-  store.loadConnectionTypes(props.spaceId);
-  connectionPollHandle = setInterval(() => store.loadConnectionTypes(props.spaceId), CONNECTION_POLL_INTERVAL_MS);
-});
-onUnmounted(() => clearInterval(connectionPollHandle));
-
-// dot color puts signals together: red means offline, green/orange
-// distinguish a direct P2P connection from one going through iroh's relay
 function statusColor(member: Member) {
-  if (!isOnline(member)) return 'bg-red-500';
-  return store.connectionTypeFor(props.spaceId, member.endpoint_id) === 'relayed' ? 'bg-orange-500' : 'bg-green-500';
+  if (!member.online) return 'bg-red-500';
+  return member.connection === 'relayed' ? 'bg-orange-500' : 'bg-green-500';
 }
 
 function statusTitle(member: Member) {
-  if (!isOnline(member)) return 'Offline';
-  return store.connectionTypeFor(props.spaceId, member.endpoint_id) === 'relayed'
+  if (!member.online) return 'Offline';
+  return member.connection === 'relayed'
     ? 'Online - connected via relay (NAT traversal fallback)'
     : 'Online - direct connection';
 }
@@ -100,7 +76,7 @@ function statusTitle(member: Member) {
           </div>
           <span class="truncate text-sm">
             {{ member.display_name }}
-            <span v-if="isYou(member.author_id)" class="text-muted-foreground">(you)</span>
+            <span v-if="member.is_me" class="text-muted-foreground">(you)</span>
             <span v-else-if="member.is_relay" class="text-muted-foreground">(relay)</span>
           </span>
         </div>

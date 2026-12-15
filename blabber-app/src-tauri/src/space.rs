@@ -3,7 +3,8 @@ use serde::Serialize;
 use crate::{require_node, AppState};
 use crate::result_ext::ResultExt;
 use blabber_core::invite::Invite;
-use blabber_core::space::{Member, Space};
+use blabber_core::presence::MemberView;
+use blabber_core::space::Space;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -121,62 +122,7 @@ pub async fn leave_space(
 }
 
 #[tauri::command]
-pub async fn list_members(state: State<'_, AppState>, space_id: Uuid) -> Result<Vec<Member>, String> {
+pub async fn list_members(state: State<'_, AppState>, space_id: Uuid) -> Result<Vec<MemberView>, String> {
     let node_guard = state.node.lock().await;
-    let space = require_node(&node_guard)?.space(space_id).stringify_err()?;
-    space.list_members().await.stringify_err()
-}
-
-/// Whether a peers currently-active connection path is a direct P2P route
-/// or going through iroh's relay server
-#[derive(Serialize, Clone, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum ConnectionKind {
-    Direct,
-    Relayed,
-    /// Not connected, or no connection info available
-    Unknown,
-}
-
-async fn classify_connection(endpoint: &iroh::Endpoint, id: iroh::EndpointId) -> ConnectionKind {
-    use iroh::endpoint::TransportAddrUsage;
-
-    let Some(info) = endpoint.remote_info(id).await else {
-        return ConnectionKind::Unknown;
-    };
-    let active: Vec<_> = info
-        .addrs()
-        .filter(|a| matches!(a.usage(), TransportAddrUsage::Active))
-        .collect();
-    if active.iter().any(|a| a.addr().is_ip()) {
-        ConnectionKind::Direct
-    } else if active.iter().any(|a| a.addr().is_relay()) {
-        ConnectionKind::Relayed
-    } else {
-        ConnectionKind::Unknown
-    }
-}
-
-/// Batched so polling a whole member list costs one IPC round-trip, not one
-/// per member.
-#[tauri::command]
-pub async fn list_connection_types(
-    state: State<'_, AppState>,
-    space_id: Uuid,
-) -> Result<std::collections::HashMap<String, ConnectionKind>, String> {
-    let node_guard = state.node.lock().await;
-    let node = require_node(&node_guard)?;
-    let endpoint = node.endpoint.as_ref().ok_or("Endpoint not ready")?;
-    let space = node.space(space_id).stringify_err()?;
-    let members = space.list_members().await.stringify_err()?;
-
-    let mut result = std::collections::HashMap::new();
-    for member in members {
-        let kind = match member.endpoint_id.parse::<iroh::EndpointId>() {
-            Ok(id) => classify_connection(endpoint, id).await,
-            Err(_) => ConnectionKind::Unknown,
-        };
-        result.insert(member.endpoint_id, kind);
-    }
-    Ok(result)
+    require_node(&node_guard)?.members(space_id).await.stringify_err()
 }
