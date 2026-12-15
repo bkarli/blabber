@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { api } from '@/lib/tauri';
 import { useAuthStore } from '@/stores/auth';
+import logo from '../../src-tauri/icons/icon.png';
 
 const auth = useAuthStore();
 
@@ -67,7 +68,13 @@ async function handleLogin() {
 </script>
 
 <template>
-  <div class="flex min-h-full items-center justify-center bg-chat p-4">
+  <div class="flex min-h-full flex-col items-center justify-center gap-6 bg-chat p-4">
+    <img
+      :src="logo"
+      alt="Blabber"
+      class="size-[calc(var(--px)*64)] [image-rendering:pixelated]"
+      draggable="false"
+    />
     <Card class="w-full max-w-sm">
       <CardHeader>
         <CardTitle>Welcome to Blabber</CardTitle>
