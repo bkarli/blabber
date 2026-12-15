@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 use n0_future::StreamExt;
 use iroh_docs::engine::LiveEvent;
 use tokio::{sync::Mutex, task::JoinHandle};
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::{HashMap, HashSet}, sync::Arc};
 use iroh_blobs::{Hash, store::fs::FsStore};
 use iroh_docs::{AuthorId, Entry, api::Doc, store::Query};
 
@@ -16,6 +16,11 @@ use crate::crypto;
 pub enum OpenError {
     NotSynced,
     Invalid,
+}
+
+pub enum Change {
+    Put(Zeroizing<Vec<u8>>),
+    Deleted,
 }
 
 #[derive(Clone)]
@@ -99,7 +104,7 @@ impl SealedDoc {
         };
 
         let Some(plaintext) = self.open(&entry).await else {
-            return Ok(None); // failed to decrypt
+            return Ok(None); // failed to decrypt or tombstone
         };
 
         // return the entry 
@@ -107,9 +112,6 @@ impl SealedDoc {
     }
 
     pub async fn get_all(&self, prefix: &str) -> Result<Vec<(Entry, Zeroizing<Vec<u8>>)>> {
-        // blind relay has no key ?
-        // TODO relay
-        
         let entries = self.doc
             .get_many(Query::single_latest_per_key().key_prefix(prefix))
             .await?;
@@ -119,6 +121,10 @@ impl SealedDoc {
 
         while let Some(entry) = entries.next().await {
             let entry = entry?;
+
+            if entry.content_len() == 0 { // tombstone
+                continue;
+            }
             let Some(plaintext) = self.open(&entry).await else { continue };
             result.push((entry, plaintext));
         }
@@ -139,58 +145,155 @@ impl SealedDoc {
         &self,
         label: impl Into<String>,
         prefix: &'static str,
-        on_entry: F,
+        on_change: F,
     ) -> Result<JoinHandle<()>>
     where 
-        F: Fn(Entry, Zeroizing<Vec<u8>>) -> Fut + Send + Sync + 'static,
+        F: Fn(Entry, Change) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
         let this = self.clone();
-        let on_entry = Arc::new(on_entry);
-        let pending: Arc<Mutex<HashMap<Hash, Entry>>> = Default::default();
+        let on_change = Arc::new(on_change);
 
-        watch_doc(self.doc.clone(), label, move |event| {
+        watch_available(self.doc.clone(), self.blobs.clone(), label, prefix, move |entry| {
             let this = this.clone();
-            let on_entry = on_entry.clone();
-            let pending = pending.clone();
+            let on_change = on_change.clone();
 
             async move {
-               let entry = match event {
-                    // LiveEvent InsertLocal/InsertRemote means a new hash has been entried but
-                    // doesnt mean that the Content is actually ready to be read or is not synced
-                    // yet
-                    LiveEvent::InsertRemote { entry, .. } | LiveEvent::InsertLocal { entry, .. } => entry,
-
-                    // LiveEvent ContentReady means something that has already been registered as
-                    // being entered is ready to be read
-                    LiveEvent::ContentReady { hash } => {
-                        let Some(entry) = pending.lock().await.remove(&hash) else { return };
-                        entry
-                    }
-                    _ => { return }
-               };
-
-               // check if the entry matches the key
-               if !entry.key().starts_with(prefix.as_bytes()) { return };
-
-               // try and read the content of the event if not synced yet put on pending queue
-               //
-               // If decryption worked call the on_entry function
-               match this.try_open(&entry).await {
-                   Ok(plaintext) => on_entry(entry, plaintext).await, // the entry was successfully
-                                                                      // decrypted 
-                   Err(OpenError::NotSynced) => { // the entry was not yet synced
-                        // put on queue
-                        pending.lock().await.insert(entry.content_hash(), entry);
-                   },
-                   Err(OpenError::Invalid) => { // the entry was found but decryption failed
-                        eprintln!("[Sealed Doc]: Decryption failed for hash {:?}", entry.content_hash())
-                   }
-               }
+                if entry.content_len() == 0 {
+                    on_change(entry, Change::Deleted).await;
+                    return;
+                }
+                match this.try_open(&entry).await {
+                    Ok(plaintext) => on_change(entry, Change::Put(plaintext)).await,
+                    Err(_) => eprintln!("dropping undecryptable entry"),
+                }
             }
         })
         .await
     }
+
+    pub async fn watch_available<F,Fut>(
+        &self,
+        label: impl Into<String>,
+        prefix: &'static str,
+        on_entry: F,
+    ) -> Result<JoinHandle<()>>
+    where 
+        F: Fn(Entry) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        watch_available(self.doc.clone(), self.blobs.clone(), label, prefix, on_entry).await
+    }
+}
+
+pub(crate) async fn watch_available<F, Fut>(
+    doc: Doc,
+    blobs: FsStore,
+    label: impl Into<String>,
+    prefix: &'static str,
+    on_entry: F,
+) -> Result<JoinHandle<()>> 
+where 
+    F: Fn(Entry) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let watcher = Arc::new(Watcher {
+        blobs,
+        prefix,
+        on_entry,
+        pending: Mutex::new(HashMap::new()),
+        seen: Mutex::new(HashSet::new()),
+    });
+
+    let live = watcher.clone();
+    let handle = watch_doc(doc.clone(), label, move |event| {
+    let watcher = live.clone();
+        async move {
+            match event {
+                LiveEvent::InsertRemote { entry, .. } | LiveEvent::InsertLocal { entry, .. } => {
+                    watcher.offer(entry).await
+                }
+                LiveEvent::ContentReady { hash } => watcher.content_ready(hash).await,
+                _ => {}
+            }
+        }
+    })
+    .await?;
+    
+
+    let entries = doc
+        .get_many(Query::single_latest_per_key().key_prefix(prefix))
+        .await?;
+
+    let mut entries = std::pin::pin!(entries);
+    // offer all entries to watcher
+    while let Some(entry) = entries.next().await {
+        watcher.offer(entry?).await;
+    }
+    Ok(handle)
+}
+
+struct Watcher<F> {
+    blobs: FsStore,
+    prefix: &'static str,
+    on_entry: F,
+    pending: Mutex<HashMap<Hash, Entry>>,
+    seen: Mutex<HashSet<([u8; 32], Vec<u8>, u64)>>,
+}
+
+impl <F, Fut> Watcher<F>
+where 
+    F: Fn(Entry) -> Fut,
+    Fut: Future<Output = ()>,
+{
+    async fn is_available(&self, entry: &Entry) -> bool {
+        entry.content_len() == 0 
+            || self
+                .blobs
+                .blobs()
+                .has(entry.content_hash())
+                .await
+                .unwrap_or(false)
+    }
+    
+    async fn offer(&self, entry: Entry) {
+        // check if the key checks out 
+        if !entry.key().starts_with(self.prefix.as_bytes()) {
+            return;
+        }
+        
+        // if the entry is available
+        let entry = if self.is_available(&entry).await {
+            entry // set entry
+        } else {
+            let hash = entry.content_hash();
+            self.pending.lock().await.insert(hash, entry.clone());
+            
+            // check if the entry is available
+            if !self.is_available(&entry).await {
+                return; // if not return and ContentReady will pick it up
+            }
+
+            let Some(entry) = self.pending.lock().await.remove(&hash) else {
+                return; // ContentReady already picked it up
+            };
+            entry
+        };
+
+        let id = (*entry.author().as_bytes(), entry.key().to_vec(), entry.timestamp());
+
+        if !self.seen.lock().await.insert(id) {
+            return; // already inserted by scan or live stream
+        }
+
+        (self.on_entry)(entry).await;
+    }
+    
+    async fn content_ready(&self, hash: Hash) {
+        let Some(entry) = self.pending.lock().await.remove(&hash) else { return };
+        self.offer(entry).await;
+    }
+
 }
 
 /// function that lets one watch a doc and then act on the event

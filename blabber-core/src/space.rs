@@ -1,10 +1,8 @@
-use std::collections::HashMap;
-use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use iroh_blobs::{store::fs::FsStore, Hash};
+use iroh_blobs::store::fs::FsStore;
 use iroh_docs::api::protocol::{AddrInfoOptions, ShareMode};
 use iroh_docs::api::Doc;
 use iroh_docs::protocol::Docs;
@@ -20,7 +18,19 @@ use zeroize::Zeroizing;
 use crate::call_rooms::CallRoom;
 use crate::invite::{Invite, RelayInvite};
 use crate::room::Room;
-use crate::{events, crypto, AppEvent, Node};
+use crate::sealed_doc::{self, Change, SealedDoc};
+use crate::{AppEvent, Node};
+
+// Doc key prefixes. `member/`, `room/` and `callroom/` are sealed.
+// `relay/`, `room-relay/` and `callroom-relay/` are cleartext, so a keyless
+// blind relay can still read them.
+// Note: none of these may be a prefix of another ("room/" vs "room-relay/" is fine).
+const MEMBER_PREFIX: &str = "member/";
+const RELAY_PREFIX: &str = "relay/";
+const ROOM_PREFIX: &str = "room/";
+const ROOM_RELAY_PREFIX: &str = "room-relay/";
+const CALLROOM_PREFIX: &str = "callroom/";
+const CALLROOM_RELAY_PREFIX: &str = "callroom-relay/";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Member {
@@ -28,7 +38,7 @@ pub struct Member {
     pub endpoint_id: String,
     pub display_name: String,
     pub joined_at: u64,
-    /// True for a blind relays own presence entry.
+    /// True for a blind relay's own presence entry.
     #[serde(default)]
     pub is_relay: bool,
 }
@@ -41,9 +51,9 @@ pub struct RoomRecord {
     media_ticket: String,
 }
 
-/// Cleartext discovery pointer for a room: no name, and both tickets are read only, a blind relay
-/// can sync/seed both the messages and media docs without being able
-/// to write to them or decrypt their content.
+/// Cleartext discovery pointer for a room: no name, and both tickets are
+/// read-only, so a blind relay can sync/seed both the messages and media docs
+/// without being able to write to them or decrypt their content.
 #[derive(Serialize, Deserialize)]
 pub struct RoomRelayRecord {
     id: Uuid,
@@ -58,171 +68,231 @@ struct CallRoomRecord {
     ticket: String,
 }
 
-/// Cleartext discovery pointer for a call room: read only ticket, no name.
+/// Cleartext discovery pointer for a call room: read-only ticket, no name.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 struct CallRoomRelayRecord {
     id: Uuid,
     ticket: String,
 }
 
-enum SpaceEvents {
-    RecordEvent,
-    MemberEvent,
+/// The encrypted views of the space's docs. Only exists if we hold the space key.
+#[derive(Clone)]
+struct Sealed {
+    info: SealedDoc,
+    members: SealedDoc,
 }
 
-/// A shared space: an `info` doc and a `members`
-/// doc, synced peer-to-peer through iroh-docs. Every entry is
-/// encrypted with `key` except the `blind relay` discovery pointers
-/// (`room-relay/`, `callroom-relay/`, `relay/`), which are
-/// cleartext so a keyless relay can still find and distribute them. `key` and
-/// `author` are `None` for a blind relay: it can sync and seed every doc,
+/// A shared space: an `info` doc and a `members` doc, synced peer-to-peer
+/// through iroh-docs. Every entry is sealed with the space key except the
+/// blind-relay entries (`relay/`, `room-relay/`, `callroom-relay/`), which
+/// are cleartext so a keyless relay can still find and distribute them.
+/// A blind relay has no key and no `Sealed`: it can sync and seed every doc,
 /// but never decrypt or write real content.
 #[derive(Clone)]
 pub struct Space {
-    id: uuid::Uuid,
+    id: Uuid,
     name: String,
 
+    /// Raw docs, for tickets, syncing and the cleartext relay entries.
     pub info: Doc,
     pub members: Doc,
-    /// `None` for a blind relay
+    /// `None` for a blind relay. Kept for invites and for the rooms' own sealed docs.
     key: Option<Arc<Zeroizing<[u8; 32]>>>,
-    /// `None` for a blind relay
+    /// `None` for a blind relay.
+    sealed: Option<Sealed>,
+    /// A relay has an author too, used only to sign its cleartext presence entry.
     author: Option<AuthorId>,
-    pub rooms: Arc<Mutex<Vec<Room>>>,
+    blobs: FsStore,
+
     pub docs: Docs,
+    pub rooms: Arc<Mutex<Vec<Room>>>,
     pub call_rooms: Arc<Mutex<Vec<CallRoom>>>,
-
     pub member_cache: Arc<Mutex<Vec<Member>>>,
-    pending_member: Arc<Mutex<HashMap<Hash, Entry>>>,
-    pending_room: Arc<Mutex<HashMap<Hash, Entry>>>,
 
-    /// background tasks spawned by `watch_members`/`watch_info`, kept
-    /// so `leave` can stop them instead of leaking them detached.
+    /// Every background watcher of this space and its rooms, kept so `leave`
+    /// can stop them instead of leaking them detached.
     watch_handles: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
 impl Space {
-    /// Creates a new space with a freshly generated key. `id` comes
-    /// from the caller rather than being generated here, since
-    /// `Node::create_space` needs it up front to derive `author` before it
-    /// can build this `Space` at all.
+    /// Creates a new space with a freshly generated key. `id` comes from the
+    /// caller, since `Node::create_space` needs it up front to derive `author`.
     pub async fn new(
         docs: &Docs,
+        blobs: FsStore,
         id: Uuid,
         author: AuthorId,
         endpoint_id: String,
         display_name: String,
-        name: impl Into<String>
+        name: impl Into<String>,
     ) -> Result<Self> {
         let info = docs.create().await?;
         let members = docs.create().await?;
+        let key = Arc::new(Zeroizing::new(rand::rng().random::<[u8; 32]>()));
 
-        let key = Some(Arc::new(Zeroizing::new(rand::rng().random::<[u8; 32]>())));
-
-        let space = Self {
-            id,
-            name: name.into(),
-            info,
-            members,
-            key,
-            author: Some(author),
-            rooms: Arc::new(Mutex::new(Vec::new())),
-            docs: docs.clone(),
-            call_rooms: Arc::new(Mutex::new(Vec::new())),
-
-            member_cache: Arc::new(Mutex::new(Vec::new())),
-            pending_member: Arc::new(Mutex::new(HashMap::new())),
-            pending_room: Arc::new(Mutex::new(HashMap::new())),
-            watch_handles: Arc::new(Mutex::new(Vec::new())),
-        };
-
-        space
-            .insert_self_as_member(author, endpoint_id, display_name)
-            .await?;
-
+        let space = Self::assemble(docs, blobs, id, name.into(), info, members, Some(key), Some(author));
+        space.insert_self_as_member(author, endpoint_id, display_name).await?;
         Ok(space)
     }
 
-    /// Once invited or space created insert yourself as a member
+    pub async fn from_invite(
+        docs: &Docs,
+        blobs: FsStore,
+        invite: Invite,
+        author: AuthorId,
+        endpoint_id: String,
+        display_name: impl Into<String>,
+    ) -> Result<Self> {
+        let info = docs.import(invite.info_ticket.parse::<DocTicket>()?).await?;
+        let members = docs.import(invite.member_ticket.parse::<DocTicket>()?).await?;
+        let key = Arc::new(Zeroizing::new(invite.space_key));
+
+        let space = Self::assemble(
+            docs,
+            blobs,
+            invite.space_id,
+            invite.space_name.clone(),
+            info,
+            members,
+            Some(key),
+            Some(author),
+        );
+        space.insert_self_as_member(author, endpoint_id, display_name.into()).await?;
+        Ok(space)
+    }
+
+    /// Create a space from a `RelayInvite`: a keyless blind relay. It can
+    /// sync/seed the space's docs but never decrypt or write real content.
+    pub async fn from_relay_invite(
+        docs: &Docs,
+        blobs: FsStore,
+        invite: RelayInvite,
+        author: AuthorId,
+        endpoint_id: String,
+        display_name: impl Into<String>,
+    ) -> Result<Self> {
+        let info = docs.import(invite.info_ticket.parse::<DocTicket>()?).await?;
+        let members = docs.import(invite.member_ticket.parse::<DocTicket>()?).await?;
+
+        let space = Self::assemble(
+            docs,
+            blobs,
+            invite.space_id,
+            invite.space_name.clone(),
+            info,
+            members,
+            None,
+            Some(author),
+        );
+        space.insert_self_as_relay(author, endpoint_id, display_name.into()).await?;
+        Ok(space)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assemble(
+        docs: &Docs,
+        blobs: FsStore,
+        id: Uuid,
+        name: String,
+        info: Doc,
+        members: Doc,
+        key: Option<Arc<Zeroizing<[u8; 32]>>>,
+        author: Option<AuthorId>,
+    ) -> Self {
+        // both docs share the space id as context; the key prefixes keep them apart in the AAD
+        let sealed = key.clone().map(|key| Sealed {
+            info: SealedDoc::new(info.clone(), key.clone(), blobs.clone(), id),
+            members: SealedDoc::new(members.clone(), key, blobs.clone(), id),
+        });
+
+        Self {
+            id,
+            name,
+            info,
+            members,
+            key,
+            sealed,
+            author,
+            blobs,
+            docs: docs.clone(),
+            rooms: Default::default(),
+            call_rooms: Default::default(),
+            member_cache: Default::default(),
+            watch_handles: Default::default(),
+        }
+    }
+
+    fn sealed(&self) -> Result<&Sealed> {
+        self.sealed.as_ref().context("no space key (blind relay?)")
+    }
+
+    // ---------------------------------------------------------------- members
+
+    /// Write (or overwrite) `author`'s sealed member record.
+    pub(crate) async fn put_member(&self, author: AuthorId, member: &Member) -> Result<()> {
+        let plaintext = Zeroizing::new(postcard::to_allocvec(member)?);
+        self.sealed()?
+            .members
+            .put(author, format!("{MEMBER_PREFIX}{author}"), &plaintext)
+            .await
+    }
+
+    /// Once invited or the space is created, insert yourself as a member.
     async fn insert_self_as_member(
         &self,
         author: AuthorId,
         endpoint_id: String,
         display_name: String,
     ) -> Result<()> {
-        let space_key = self
-            .key
-            .as_ref()
-            .context("cannot write member record without space key (blind relay?)")?;
-
-        let joined_at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-
         let member = Member {
             author_id: author.to_string(),
-            endpoint_id: endpoint_id.to_string(),
-            display_name: display_name.to_string(),
-            joined_at,
+            endpoint_id,
+            display_name,
+            joined_at: now_secs(),
             is_relay: false,
         };
-
-        let key = format!("member/{author}");
-        let plaintext = Zeroizing::new(postcard::to_allocvec(&member)?);
-        let value = crypto::encrypt(space_key, &plaintext, self.id.as_bytes())?;
-
-        self.members.set_bytes(author, key.into_bytes(), value).await?;
-        Ok(())
+        self.put_member(author, &member).await
     }
 
-    /// Announce this relay's own presence in the members doc, so a
-    /// real member's member list shows "there's a relay attached to this
-    /// space"
+    /// Announce this relay's own presence in the members doc, in cleartext,
+    /// so real members' member lists show "there's a relay attached".
     async fn insert_self_as_relay(
         &self,
         author: AuthorId,
         endpoint_id: String,
         display_name: String,
     ) -> Result<()> {
-        let joined_at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-
         let member = Member {
             author_id: author.to_string(),
             endpoint_id,
             display_name,
-            joined_at,
+            joined_at: now_secs(),
             is_relay: true,
         };
 
-        let key = format!("relay/{author}");
+        let key = format!("{RELAY_PREFIX}{author}");
         let plaintext = postcard::to_allocvec(&member)?;
         self.members.set_bytes(author, key.into_bytes(), plaintext).await?;
         Ok(())
     }
 
-    /// Remove yourself from the members doc. This writes a "tombstone" entry
-    /// empty value under same key, rather than deleting anything
-    /// locally-only, so the departure distributes to every other peer that's
-    /// syncing this space's `members` doc.
+    /// Remove yourself from the members doc. This writes a tombstone (an
+    /// empty value under the same key) rather than deleting anything
+    /// locally-only, so the departure reaches every peer syncing `members`.
     async fn remove_self_as_member(&self, author: AuthorId) -> Result<()> {
-        let key = format!("member/{author}");
+        let key = format!("{MEMBER_PREFIX}{author}");
         self.members.del(author, key.into_bytes()).await?;
         Ok(())
     }
 
-    /// Leave this space definitively: announce the departure to other members by writing tombstone,
-    /// stop syncing, and drop the local document replicas.
+    /// Leave this space for good: announce the departure by writing a
+    /// tombstone, stop every watcher, and drop the local doc replicas.
     ///
-    /// Note: the tombstone write above is only queued for replication when
-    /// this returns, not confirmed by every peer. We give it a
-    /// short window to go out over any already-connected gossip/sync
-    /// sessions before tearing the local docs down. peers we weren't
-    /// connected to at the moment of leaving may not see the
-    /// departure until they next sync with someone else who did.
+    /// The tombstone is only queued for replication when this returns, not
+    /// confirmed by every peer. We give it a short window to go out over
+    /// already-connected gossip/sync sessions before tearing the docs down.
+    /// Peers we weren't connected to may not see the departure until they
+    /// next sync with someone who did.
     pub async fn leave(&self, author: AuthorId) -> Result<()> {
         self.remove_self_as_member(author).await?;
 
@@ -238,85 +308,444 @@ impl Space {
         Ok(())
     }
 
-    pub async fn from_invite(
-        docs: &Docs,
-        invite: Invite,
-        author: AuthorId,
-        endpoint_id: String,
-        display_name: impl Into<String>,
-    ) -> Result<Self> {
-        let info_ticket = DocTicket::from_str(&invite.info_ticket)?;
-        let member_ticket = DocTicket::from_str(&invite.member_ticket)?;
+    /// Current members: the sealed member records (only if we hold the key)
+    /// plus every relay's cleartext presence entry.
+    pub async fn list_members(&self) -> Result<Vec<Member>> {
+        let mut members = Vec::new();
 
-        let info = docs.import(info_ticket).await?;
-        let members = docs.import(member_ticket).await?;
-        let display_name = display_name.into();
+        if let Some(sealed) = &self.sealed {
+            for (entry, plaintext) in sealed.members.get_all(MEMBER_PREFIX).await? {
+                if let Some(member) = decode_member(&entry, MEMBER_PREFIX, &plaintext) {
+                    members.push(member);
+                }
+            }
+        }
 
-        let space = Self {
-            id: invite.space_id,
-            name: invite.space_name.clone(),
-            info,
-            members,
-            key: Some(Arc::new(Zeroizing::new(invite.space_key))),
-            author: Some(author),
-            rooms: Arc::new(Mutex::new(Vec::new())),
-            docs: docs.clone(),
-            call_rooms: Arc::new(Mutex::new(Vec::new())),
+        // cleartext relay presence, readable by anyone syncing this doc
+        let query = Query::single_latest_per_key().key_prefix(RELAY_PREFIX);
+        let entries = self.members.get_many(query).await?;
+        let mut entries = std::pin::pin!(entries);
+        while let Some(entry) = entries.next().await {
+            let entry = entry?;
+            if entry.content_len() == 0 {
+                continue; // tombstone: the relay stopped announcing itself
+            }
+            let Ok(bytes) = self.blobs.blobs().get_bytes(entry.content_hash()).await else {
+                continue; // not synced yet
+            };
+            if let Some(member) = decode_member(&entry, RELAY_PREFIX, &bytes) {
+                members.push(member);
+            }
+        }
 
-            member_cache: Arc::new(Mutex::new(Vec::new())),
-            pending_member: Arc::new(Mutex::new(HashMap::new())),
-            pending_room: Arc::new(Mutex::new(HashMap::new())),
-            watch_handles: Arc::new(Mutex::new(Vec::new())),
-        };
-
-        space
-            .insert_self_as_member(author, endpoint_id, display_name)
-            .await?;
-
-        Ok(space)
+        Ok(members)
     }
 
-    /// Create a space from a RelayInvite: a keyless blind relay. It can
-    /// sync/seed the space's docs but never decrypt or write real content.
-    /// It does get its own author, used for one
-    /// thing: signing its own cleartext presence entry in the members doc.
-    pub async fn from_relay_invite(
-        docs: &Docs,
-        invite: RelayInvite,
-        author: AuthorId,
-        endpoint_id: String,
-        display_name: impl Into<String>,
-    ) -> Result<Self> {
-        let info_ticket = DocTicket::from_str(&invite.info_ticket)?;
-        let member_ticket = DocTicket::from_str(&invite.member_ticket)?;
+    async fn member_joined(&self, member: Member, events: &broadcast::Sender<AppEvent>) {
+        {
+            let mut cache = self.member_cache.lock().await;
+            match cache.iter_mut().find(|m| m.author_id == member.author_id) {
+                Some(existing) => *existing = member.clone(),
+                None => cache.push(member.clone()),
+            }
+        }
+        let _ = events.send(AppEvent::NewMember { space_id: self.id, member });
+    }
 
-        let info = docs.import(info_ticket).await?;
-        let members = docs.import(member_ticket).await?;
-        let display_name = display_name.into();
+    async fn member_left(&self, author_id: String, events: &broadcast::Sender<AppEvent>) {
+        self.member_cache.lock().await.retain(|m| m.author_id != author_id);
+        let _ = events.send(AppEvent::MemberLeft { space_id: self.id, author_id });
+    }
 
-        let space = Self {
-            id: invite.space_id,
-            name: invite.space_name.clone(),
-            info,
-            members,
-            key: None,
-            author: Some(author),
-            rooms: Arc::new(Mutex::new(Vec::new())),
-            docs: docs.clone(),
-            call_rooms: Arc::new(Mutex::new(Vec::new())),
+    // ------------------------------------------------------------------ rooms
 
-            member_cache: Arc::new(Mutex::new(Vec::new())),
-            pending_member: Arc::new(Mutex::new(HashMap::new())),
-            pending_room: Arc::new(Mutex::new(HashMap::new())),
-            watch_handles: Arc::new(Mutex::new(Vec::new())),
+    pub async fn create_room(&self, node: &Node, author: AuthorId, name: impl Into<String>) -> Result<Room> {
+        let sealed = self.sealed().context("cannot create a room")?;
+        let name = name.into();
+        let room = Room::new(&self.docs, self.blobs.clone(), name.clone(), self.key.clone()).await?;
+
+        let messages_ticket = room.messages.share(ShareMode::Write, AddrInfoOptions::RelayAndAddresses).await?;
+        let media_ticket = room.media.share(ShareMode::Write, AddrInfoOptions::RelayAndAddresses).await?;
+        let messages_read_ticket = room.messages.share(ShareMode::Read, AddrInfoOptions::RelayAndAddresses).await?;
+        let media_read_ticket = room.media.share(ShareMode::Read, AddrInfoOptions::RelayAndAddresses).await?;
+
+        let record = RoomRecord {
+            id: room.id,
+            name,
+            messages_ticket: messages_ticket.to_string(),
+            media_ticket: media_ticket.to_string(),
+        };
+        let relay_record = RoomRelayRecord {
+            id: room.id,
+            messages_ticket: messages_read_ticket.to_string(),
+            media_ticket: media_read_ticket.to_string(),
         };
 
-        space
-            .insert_self_as_relay(author, endpoint_id, display_name)
+        // Register the room *before* publishing it, so our own info watcher
+        // sees it as known instead of importing it a second time.
+        self.rooms.lock().await.push(room.clone());
+
+        let plaintext = Zeroizing::new(postcard::to_allocvec(&record)?);
+        sealed.info.put(author, format!("{ROOM_PREFIX}{}", room.id), &plaintext).await?;
+
+        // cleartext pointer, readable without the space key
+        let relay_key = format!("{ROOM_RELAY_PREFIX}{}", room.id);
+        self.info
+            .set_bytes(author, relay_key.into_bytes(), postcard::to_allocvec(&relay_record)?)
             .await?;
 
-        Ok(space)
+        self.watch_room(&room, &node.events).await?;
+
+        let _ = node.events.send(AppEvent::NewRoom {
+            space_id: self.id,
+            room_id: room.id,
+            room_name: room.name.clone(),
+        });
+
+        Ok(room)
     }
+
+    pub async fn create_call_room(&self, node: &Node, author: AuthorId, name: impl Into<String>) -> Result<CallRoom> {
+        let sealed = self.sealed().context("cannot create a call room")?;
+        let name = name.into();
+        let room = CallRoom::new(&self.docs, name.clone(), self.key.clone()).await?;
+
+        let write_ticket = room.call_log.share(ShareMode::Write, AddrInfoOptions::RelayAndAddresses).await?;
+        let read_ticket = room.call_log.share(ShareMode::Read, AddrInfoOptions::RelayAndAddresses).await?;
+
+        let record = CallRoomRecord {
+            id: room.id,
+            name,
+            ticket: write_ticket.to_string(),
+        };
+        let relay_record = CallRoomRelayRecord {
+            id: room.id,
+            ticket: read_ticket.to_string(),
+        };
+
+        // register before publishing, see `create_room`
+        self.call_rooms.lock().await.push(room.clone());
+
+        let plaintext = Zeroizing::new(postcard::to_allocvec(&record)?);
+        sealed.info.put(author, format!("{CALLROOM_PREFIX}{}", room.id), &plaintext).await?;
+
+        let relay_key = format!("{CALLROOM_RELAY_PREFIX}{}", room.id);
+        self.info
+            .set_bytes(author, relay_key.into_bytes(), postcard::to_allocvec(&relay_record)?)
+            .await?;
+
+        self.watch_call_room(&room, &node.events).await?;
+
+        Ok(room)
+    }
+
+    /// A text room of this space by id.
+    pub async fn room(&self, room_id: Uuid) -> Result<Room> {
+        self.rooms
+            .lock()
+            .await
+            .iter()
+            .find(|room| room.id == room_id)
+            .cloned()
+            .with_context(|| format!("room {room_id} not found in space {}", self.id))
+    }
+
+    /// A call room of this space by id.
+    pub async fn call_room(&self, room_id: Uuid) -> Result<CallRoom> {
+        self.call_rooms
+            .lock()
+            .await
+            .iter()
+            .find(|room| room.id == room_id)
+            .cloned()
+            .with_context(|| format!("call room {room_id} not found in space {}", self.id))
+    }
+
+    async fn is_known_room(&self, id: Uuid) -> bool {
+        self.rooms.lock().await.iter().any(|r| r.id == id)
+    }
+
+    async fn is_known_call_room(&self, id: Uuid) -> bool {
+        self.call_rooms.lock().await.iter().any(|r| r.id == id)
+    }
+
+    /// Import a room discovered in the info doc and start watching it.
+    /// No-op if we already know it. Relays get no name and no `NewRoom` event.
+    async fn add_room(
+        &self,
+        id: Uuid,
+        name: String,
+        messages_ticket: &str,
+        media_ticket: &str,
+        events: &broadcast::Sender<AppEvent>,
+    ) -> Result<()> {
+        if self.is_known_room(id).await {
+            return Ok(());
+        }
+
+        let room = Room::from_ticket(
+            &self.docs,
+            self.blobs.clone(),
+            id,
+            name,
+            messages_ticket.parse::<DocTicket>()?,
+            media_ticket.parse::<DocTicket>()?,
+            self.key.clone(),
+        )
+        .await?;
+
+        self.rooms.lock().await.push(room.clone());
+        self.watch_room(&room, events).await?;
+
+        if self.sealed.is_some() {
+            let _ = events.send(AppEvent::NewRoom {
+                space_id: self.id,
+                room_id: room.id,
+                room_name: room.name.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Same as `add_room`, for call rooms.
+    async fn add_call_room(
+        &self,
+        id: Uuid,
+        name: String,
+        ticket: &str,
+        events: &broadcast::Sender<AppEvent>,
+    ) -> Result<()> {
+        if self.is_known_call_room(id).await {
+            return Ok(());
+        }
+
+        let room = CallRoom::from_ticket(&self.docs, id, name, ticket.parse::<DocTicket>()?, self.key.clone()).await?;
+
+        self.call_rooms.lock().await.push(room.clone());
+        self.watch_call_room(&room, events).await?;
+
+        if self.sealed.is_some() {
+            let _ = events.send(AppEvent::NewCallRoom {
+                space_id: self.id,
+                room_id: room.id,
+                room_name: room.name.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    async fn watch_room(&self, room: &Room, events: &broadcast::Sender<AppEvent>) -> Result<()> {
+        let label = format!("{}/{}", self.name, room.name);
+        if let Some(handle) = room.watch(events.clone(), label, self.id).await? {
+            self.watch_handles.lock().await.push(handle);
+        }
+        Ok(())
+    }
+
+    async fn watch_call_room(&self, room: &CallRoom, events: &broadcast::Sender<AppEvent>) -> Result<()> {
+        let label = format!("{}/call/{}", self.name, room.name);
+        let handle = room.watch(events.clone(), self.blobs.clone(), label, self.id).await?;
+        self.watch_handles.lock().await.push(handle);
+        Ok(())
+    }
+
+    // --------------------------------------------------------------- watching
+
+    /// Starts every live watcher of this space: members, relay presence,
+    /// online/offline, rooms and call rooms. Each one first delivers what's
+    /// already in its doc and then live changes, so there's no separate
+    /// catch-up step: this replaces `sync_rooms`, `sync_call_rooms`,
+    /// `watch_members` and `watch_info`.
+    pub async fn watch(&self, events: broadcast::Sender<AppEvent>) -> Result<()> {
+        self.member_cache.lock().await.clear();
+
+        let mut handles = vec![
+            self.watch_presence(events.clone()).await?,
+            self.watch_relay_members(events.clone()).await?,
+        ];
+
+        match &self.sealed {
+            Some(sealed) => {
+                handles.push(self.watch_members(sealed, events.clone()).await?);
+                handles.push(self.watch_rooms(sealed, events.clone()).await?);
+                handles.push(self.watch_call_rooms(sealed, events).await?);
+            }
+            None => {
+                handles.push(self.watch_relay_rooms(events.clone()).await?);
+                handles.push(self.watch_relay_call_rooms(events).await?);
+            }
+        }
+
+        self.watch_handles.lock().await.extend(handles);
+        Ok(())
+    }
+
+    /// Sealed member records: joins, updates and tombstones.
+    async fn watch_members(&self, sealed: &Sealed, events: broadcast::Sender<AppEvent>) -> Result<JoinHandle<()>> {
+        let space = self.clone();
+        sealed
+            .members
+            .watch(format!("{}/members", self.name), MEMBER_PREFIX, move |entry, change| {
+                let space = space.clone();
+                let events = events.clone();
+                async move {
+                    match change {
+                        Change::Deleted => {
+                            if let Some(author) = own_key_author(&entry, MEMBER_PREFIX) {
+                                space.member_left(author, &events).await;
+                            }
+                        }
+                        Change::Put(plaintext) => {
+                            if let Some(member) = decode_member(&entry, MEMBER_PREFIX, &plaintext) {
+                                space.member_joined(member, &events).await;
+                            }
+                        }
+                    }
+                }
+            })
+            .await
+    }
+
+    /// Relays' cleartext presence entries. Watched by everyone, relays included.
+    async fn watch_relay_members(&self, events: broadcast::Sender<AppEvent>) -> Result<JoinHandle<()>> {
+        let space = self.clone();
+        let label = format!("{}/relays", self.name);
+        sealed_doc::watch_available(self.members.clone(), self.blobs.clone(), label, RELAY_PREFIX, move |entry| {
+            let space = space.clone();
+            let events = events.clone();
+            async move {
+                if entry.content_len() == 0 {
+                    if let Some(author) = own_key_author(&entry, RELAY_PREFIX) {
+                        space.member_left(author, &events).await;
+                    }
+                    return;
+                }
+                let Ok(bytes) = space.blobs.blobs().get_bytes(entry.content_hash()).await else { return };
+                if let Some(member) = decode_member(&entry, RELAY_PREFIX, &bytes) {
+                    space.member_joined(member, &events).await;
+                }
+            }
+        })
+        .await
+    }
+
+    /// Online/offline: gossip neighbours of the members doc. These aren't
+    /// entries, so this is the one place that needs the raw event stream.
+    async fn watch_presence(&self, events: broadcast::Sender<AppEvent>) -> Result<JoinHandle<()>> {
+        let space_id = self.id;
+        let label = format!("{}/presence", self.name);
+        sealed_doc::watch_doc(self.members.clone(), label, move |event| {
+            let events = events.clone();
+            async move {
+                let event = match event {
+                    LiveEvent::NeighborUp(peer) => AppEvent::MemberOnline {
+                        space_id,
+                        endpoint_id: peer.to_string(),
+                    },
+                    LiveEvent::NeighborDown(peer) => AppEvent::MemberOffline {
+                        space_id,
+                        endpoint_id: peer.to_string(),
+                    },
+                    _ => return,
+                };
+                let _ = events.send(event);
+            }
+        })
+        .await
+    }
+
+    /// Sealed room records in the info doc.
+    async fn watch_rooms(&self, sealed: &Sealed, events: broadcast::Sender<AppEvent>) -> Result<JoinHandle<()>> {
+        let space = self.clone();
+        sealed
+            .info
+            .watch(format!("{}/rooms", self.name), ROOM_PREFIX, move |_entry, change| {
+                let space = space.clone();
+                let events = events.clone();
+                async move {
+                    let Change::Put(plaintext) = change else { return };
+                    let Ok(record) = postcard::from_bytes::<RoomRecord>(&plaintext) else { return };
+                    let id = record.id;
+                    if let Err(e) = space
+                        .add_room(id, record.name, &record.messages_ticket, &record.media_ticket, &events)
+                        .await
+                    {
+                        eprintln!("[{}] failed to add room {id}: {e:#}", space.name);
+                    }
+                }
+            })
+            .await
+    }
+
+    /// Sealed call room records in the info doc.
+    async fn watch_call_rooms(&self, sealed: &Sealed, events: broadcast::Sender<AppEvent>) -> Result<JoinHandle<()>> {
+        let space = self.clone();
+        sealed
+            .info
+            .watch(format!("{}/callrooms", self.name), CALLROOM_PREFIX, move |_entry, change| {
+                let space = space.clone();
+                let events = events.clone();
+                async move {
+                    let Change::Put(plaintext) = change else { return };
+                    let Ok(record) = postcard::from_bytes::<CallRoomRecord>(&plaintext) else { return };
+                    let id = record.id;
+                    if let Err(e) = space.add_call_room(id, record.name, &record.ticket, &events).await {
+                        eprintln!("[{}] failed to add call room {id}: {e:#}", space.name);
+                    }
+                }
+            })
+            .await
+    }
+
+    /// Blind relay: discover rooms through the cleartext read-only pointers.
+    async fn watch_relay_rooms(&self, events: broadcast::Sender<AppEvent>) -> Result<JoinHandle<()>> {
+        let space = self.clone();
+        let label = format!("{}/relay-rooms", self.name);
+        sealed_doc::watch_available(self.info.clone(), self.blobs.clone(), label, ROOM_RELAY_PREFIX, move |entry| {
+            let space = space.clone();
+            let events = events.clone();
+            async move {
+                if entry.content_len() == 0 {
+                    return;
+                }
+                let Ok(bytes) = space.blobs.blobs().get_bytes(entry.content_hash()).await else { return };
+                let Ok(record) = postcard::from_bytes::<RoomRelayRecord>(&bytes) else { return };
+                let id = record.id;
+                // the relay never learns the real name; the id stands in
+                if let Err(e) = space
+                    .add_room(id, id.to_string(), &record.messages_ticket, &record.media_ticket, &events)
+                    .await
+                {
+                    eprintln!("[{}] failed to add relay room {id}: {e:#}", space.name);
+                }
+            }
+        })
+        .await
+    }
+
+    /// Blind relay: discover call rooms through the cleartext read-only pointers.
+    async fn watch_relay_call_rooms(&self, events: broadcast::Sender<AppEvent>) -> Result<JoinHandle<()>> {
+        let space = self.clone();
+        let label = format!("{}/relay-callrooms", self.name);
+        sealed_doc::watch_available(self.info.clone(), self.blobs.clone(), label, CALLROOM_RELAY_PREFIX, move |entry| {
+            let space = space.clone();
+            let events = events.clone();
+            async move {
+                if entry.content_len() == 0 {
+                    return;
+                }
+                let Ok(bytes) = space.blobs.blobs().get_bytes(entry.content_hash()).await else { return };
+                let Ok(record) = postcard::from_bytes::<CallRoomRelayRecord>(&bytes) else { return };
+                let id = record.id;
+                if let Err(e) = space.add_call_room(id, id.to_string(), &record.ticket, &events).await {
+                    eprintln!("[{}] failed to add relay call room {id}: {e:#}", space.name);
+                }
+            }
+        })
+        .await
+    }
+
+    // ---------------------------------------------------------------- invites
 
     pub async fn create_invite(&self) -> Result<Invite> {
         Invite::from_space(self).await
@@ -336,694 +765,6 @@ impl Space {
         }
     }
 
-    pub async fn list_members(&self, blobs: &FsStore) -> Result<Vec<Member>> {
-        let mut members = Vec::new();
-
-        // real, encrypted members, a blind relay has no key, so it never
-        // learns these records.
-        if let Some(space_key) = self.key.as_ref() {
-            let space_id = self.id;
-            members.extend(
-                self.collect_member_entries(blobs, "member/", |bytes| {
-                    let plaintext = crypto::decrypt(space_key, bytes, space_id.as_bytes()).ok()?;
-                    postcard::from_bytes(&plaintext).ok()
-                })
-                .await?,
-            );
-        }
-
-        // blind relay presence, cleartext, no space key needed to read , readable by anyone syncing this doc,
-        // including another relay.
-        members.extend(
-            self.collect_member_entries(blobs, "relay/", |bytes| postcard::from_bytes(bytes).ok())
-            .await?,
-        );
-
-        Ok(members)
-    }
-
-    /// Walks every latest entry under `prefix` in the members doc, decoding
-    /// each with `decode`. A tombstone, a signer
-    /// mismatch, a self-reported `author_id` mismatch, or a `decode` failure
-    /// all skip that entry rather than failing the whole scan. doc
-    /// entries are untrusted and often mid-sync.
-    async fn collect_member_entries(
-        &self,
-        blobs: &FsStore,
-        prefix: &str,
-        decode: impl Fn(&[u8]) -> Option<Member>,
-    ) -> Result<Vec<Member>> {
-        let entries = self
-            .members
-            .get_many(Query::single_latest_per_key().key_prefix(prefix))
-            .await?;
-        let mut entries = std::pin::pin!(entries);
-        let mut members = Vec::new();
-
-        while let Some(entry) = entries.next().await {
-            let entry = entry?;
-            let key = std::str::from_utf8(entry.key())?;
-            let claim_auth = key.strip_prefix(prefix).unwrap_or_default();
-            if claim_auth != entry.author().to_string() {
-                continue;
-            }
-            if entry.content_len() == 0 {
-                continue; // tombstone: the author left, or the relay stopped announcing itself
-            }
-            let Some(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await.ok() else {
-                continue; // content may not have finished syncing yet
-            };
-            let Some(member) = decode(&bytes) else {
-                continue;
-            };
-            if member.author_id != claim_auth {
-                continue;
-            }
-            members.push(member);
-        }
-        Ok(members)
-    }
-
-    pub async fn create_room(&self, node: &Node, author: AuthorId, name: impl Into<String>) -> Result<Room> {
-        let space_key = self
-            .key
-            .clone()
-            .context("cannot create a room without space key (blind relay?)")?;
-
-        let name = name.into();
-
-        let blobs = node.blobs.clone().context("blobs not created yet")?;
-        let room = Room::new(&self.docs, blobs, name.clone(), Some(space_key.clone())).await?;
-
-        let messages_ticket = room.messages.share(ShareMode::Write, AddrInfoOptions::RelayAndAddresses).await?;
-        let media_ticket = room.media.share(ShareMode::Write, AddrInfoOptions::RelayAndAddresses).await?;
-        let messages_read_ticket = room.messages.share(ShareMode::Read, AddrInfoOptions::RelayAndAddresses).await?;
-        let media_read_ticket = room.media.share(ShareMode::Read, AddrInfoOptions::RelayAndAddresses).await?;
-
-        let record = RoomRecord {
-            id: room.id,
-            name: name.clone(),
-            messages_ticket: messages_ticket.to_string(),
-            media_ticket: media_ticket.to_string(),
-        };
-        let relay_record = RoomRelayRecord {
-            id: room.id,
-            messages_ticket: messages_read_ticket.to_string(),
-            media_ticket: media_read_ticket.to_string(),
-        };
-
-        let key = format!("room/{}", room.id);
-        let plaintext = Zeroizing::new(postcard::to_allocvec(&record)?);
-        let value = crypto::encrypt(&space_key, &plaintext, self.id.as_bytes())?;
-        self.info.set_bytes(author, key.into_bytes(), value).await?;
-
-        // cleartext pointer, readable without the space key
-        let relay_key = format!("room-relay/{}", room.id);
-        let relay_value = postcard::to_allocvec(&relay_record)?;
-        self.info.set_bytes(author, relay_key.into_bytes(), relay_value).await?;
-
-        self.rooms.lock().await.push(room.clone());
-
-        let label = format!("{}/{}", self.name, room.name);
-        if let Some(handle) = room.watch(node.events.clone(), label, self.id).await? {
-            self.watch_handles.lock().await.push(handle);
-        }
-
-        let _ = node.events.send(events::AppEvent::NewRoom {
-            space_id: self.id,
-            room_id: room.id,
-            room_name: room.name.clone(),
-        });
-
-        Ok(room)
-    }
-
-    pub async fn create_call_room(&self, node: &Node, author: AuthorId, name: impl Into<String>) -> Result<CallRoom> {
-        let space_key = self
-            .key
-            .clone()
-            .context("cannot create a call room without space key (blind relay?)")?;
-
-        let name = name.into();
-        let room = CallRoom::new(&self.docs, name.clone(), Some(space_key.clone())).await?;
-        let write_ticket = room.call_log.share(ShareMode::Write, AddrInfoOptions::RelayAndAddresses).await?;
-        let read_ticket = room.call_log.share(ShareMode::Read, AddrInfoOptions::RelayAndAddresses).await?;
-
-        let record = CallRoomRecord {
-            id: room.id,
-            name: name.clone(),
-            ticket: write_ticket.to_string(),
-        };
-        let relay_record = CallRoomRelayRecord {
-            id: room.id,
-            ticket: read_ticket.to_string(),
-        };
-
-        let key = format!("callroom/{}", room.id);
-        let plaintext = Zeroizing::new(postcard::to_allocvec(&record)?);
-        let value = crypto::encrypt(&space_key, &plaintext, self.id.as_bytes())?;
-        self.info.set_bytes(author, key.into_bytes(), value).await?;
-
-        let relay_key = format!("callroom-relay/{}", room.id);
-        let relay_value = postcard::to_allocvec(&relay_record)?;
-        self.info.set_bytes(author, relay_key.into_bytes(), relay_value).await?;
-
-        self.call_rooms.lock().await.push(room.clone());
-
-        let blobs = node.blobs.clone().context("blobs not created yet")?;
-        let label = format!("{}/call/{}", self.name, room.name);
-        let handle = room.watch(node.events.clone(), blobs, label, self.id).await?;
-        self.watch_handles.lock().await.push(handle);
-
-        Ok(room)
-    }
-
-    /// A text room of this space by id
-    pub async fn room(&self, room_id: Uuid) -> Result<Room> {
-        self.rooms
-            .lock()
-            .await
-            .iter()
-            .find(|room| room.id == room_id)
-            .cloned()
-            .with_context(|| format!("room {room_id} not found in space {}", self.id))
-    }
-
-    /// A call room of this space by id
-    pub async fn call_room(&self, room_id: Uuid) -> Result<CallRoom> {
-        self.call_rooms
-            .lock()
-            .await
-            .iter()
-            .find(|room| room.id == room_id)
-            .cloned()
-            .with_context(|| format!("call room {room_id} not found in space {}", self.id))
-    }
-
-    async fn is_known_room(&self, id: Uuid) -> bool {
-        self.rooms.lock().await.iter().any(|r| r.id == id)
-    }
-
-    async fn is_known_call_room(&self, id: Uuid) -> bool {
-        self.call_rooms.lock().await.iter().any(|r| r.id == id)
-    }
-
-    /// Called on join/reload to catch up on rooms created before we started
-    /// watching the info doc live.
-    pub async fn sync_rooms(&self, node: &Node, blobs: &FsStore) -> Result<Vec<JoinHandle<()>>> {
-        match self.key.clone() {
-            Some(space_key) => {
-                let entries = self
-                    .info
-                    .get_many(Query::single_latest_per_key().key_prefix("room/"))
-                    .await?;
-
-                let mut entries = std::pin::pin!(entries);
-
-                while let Some(entry) = entries.next().await {
-                    let entry = entry?;
-                    // content may not have finished downloading yet if the entry metadata
-                    // synced ahead of the blob content; skip it for now, a later sync will pick it up
-                    let Some(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await.ok() else {
-                        continue;
-                    };
-                    let Ok(plaintext) = crypto::decrypt(&space_key, &bytes, self.id.as_bytes()) else {
-                        continue;
-                    };
-                    let record: RoomRecord = postcard::from_bytes(&plaintext)?;
-
-                    if !self.is_known_room(record.id).await {
-                        let messages_ticket = DocTicket::from_str(&record.messages_ticket)?;
-                        let media_ticket = DocTicket::from_str(&record.media_ticket)?;
-                        let room = Room::from_ticket(
-                            &self.docs,
-                            blobs.clone(),
-                            record.id,
-                            record.name,
-                            messages_ticket,
-                            media_ticket,
-                            Some(space_key.clone()),
-                        )
-                        .await?;
-                        self.rooms.lock().await.push(room);
-                    }
-                }
-            }
-            None => {
-                // blind relay: no space key, discover rooms through the cleartext read only pointer instead
-                let entries = self
-                    .info
-                    .get_many(Query::single_latest_per_key().key_prefix("room-relay/"))
-                    .await?;
-
-                let mut entries = std::pin::pin!(entries);
-
-                while let Some(entry) = entries.next().await {
-                    let entry = entry?;
-                    let Some(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await.ok() else {
-                        continue;
-                    };
-                    let Ok(record) = postcard::from_bytes::<RoomRelayRecord>(&bytes) else {
-                        continue;
-                    };
-
-                    if !self.is_known_room(record.id).await {
-                        let messages_ticket = DocTicket::from_str(&record.messages_ticket)?;
-                        let media_ticket = DocTicket::from_str(&record.media_ticket)?;
-                        // relay never learns the real name; the id stands in
-                        let room = Room::from_ticket(
-                            &self.docs,
-                            blobs.clone(),
-                            record.id,
-                            record.id.to_string(),
-                            messages_ticket,
-                            media_ticket,
-                            None,
-                        )
-                        .await?;
-                        self.rooms.lock().await.push(room);
-                    }
-                }
-            }
-        }
-
-        let rooms = self.rooms.lock().await;
-        let mut handles = Vec::new();
-        for room in rooms.iter() {
-            let label = format!("{}/{}", self.name, room.name);
-            if let Some(handle) = room.watch(node.events.clone(), label, self.id).await? {
-                handles.push(handle);
-            }
-        }
-        Ok(handles)
-    }
-
-    /// Discover call rooms published in the space's info doc since we last checked,
-    /// and track them locally, watching each newly-discovered room's `call_log`
-    /// so live join/leave events keep going. Watch is set up only inside the
-    /// "newly discovered"bbelow, not in a separate pass over every known
-    /// room afterward
-    pub async fn sync_call_rooms(&self, node: &Node, blobs: &FsStore) -> Result<()> {
-        match self.key.clone() {
-            Some(space_key) => {
-                let entries = self
-                    .info
-                    .get_many(Query::single_latest_per_key().key_prefix("callroom/"))
-                    .await?;
-                let mut entries = std::pin::pin!(entries);
-                while let Some(entry) = entries.next().await {
-                    let entry = entry?;
-                    // content may not have finished downloading yet if the entry metadata
-                    // synced ahead of the blob content; skip it for now, a later sync will pick it up
-                    let Some(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await.ok() else {
-                        continue;
-                    };
-                    let Ok(plaintext) = crypto::decrypt(&space_key, &bytes, self.id.as_bytes()) else {
-                        continue;
-                    };
-                    let record: CallRoomRecord = postcard::from_bytes(&plaintext)?;
-                    if !self.is_known_call_room(record.id).await {
-                        let ticket = DocTicket::from_str(&record.ticket)?;
-                        let room = CallRoom::from_ticket(&self.docs, record.id, record.name, ticket, Some(space_key.clone())).await?;
-                        self.call_rooms.lock().await.push(room.clone());
-                        let label = format!("{}/call/{}", self.name, room.name);
-                        room.watch(node.events.clone(), blobs.clone(), label, self.id).await?;
-                    }
-                }
-            }
-            None => {
-                let entries = self
-                    .info
-                    .get_many(Query::single_latest_per_key().key_prefix("callroom-relay/"))
-                    .await?;
-                let mut entries = std::pin::pin!(entries);
-                while let Some(entry) = entries.next().await {
-                    let entry = entry?;
-                    let Some(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await.ok() else {
-                        continue;
-                    };
-                    let Ok(record) = postcard::from_bytes::<CallRoomRelayRecord>(&bytes) else {
-                        continue;
-                    };
-                    if !self.is_known_call_room(record.id).await {
-                        let ticket = DocTicket::from_str(&record.ticket)?;
-                        let room = CallRoom::from_ticket(&self.docs, record.id, record.id.to_string(), ticket, None).await?;
-                        self.call_rooms.lock().await.push(room.clone());
-                        let label = format!("{}/call/{}", self.name, room.name);
-                        room.watch(node.events.clone(), blobs.clone(), label, self.id).await?;
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub async fn try_apply_entry(
-        &self,
-        event_type: SpaceEvents,
-        entry: &Entry,
-        blobs: &FsStore,
-        events: &broadcast::Sender<AppEvent>,
-        space_id: Uuid,
-    ) -> bool {
-        match event_type {
-            SpaceEvents::MemberEvent => {
-                let Ok(key) = std::str::from_utf8(entry.key()) else { return false };
-
-                // a blind relay's own cleartext presence entry - no space
-                // key needed to read it, so this branches ahead of the
-                // encrypted member/ handling below.
-                if let Some(claim_auth) = key.strip_prefix("relay/") {
-                    if claim_auth != entry.author().to_string() {
-                        return false;
-                    }
-                    let author_id = claim_auth.to_string();
-
-                    if entry.content_len() == 0 {
-                        self.member_cache.lock().await.retain(|m| m.author_id != author_id);
-                        let _ = events.send(AppEvent::MemberLeft { space_id, author_id });
-                        return true;
-                    }
-
-                    let Ok(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await else { return false };
-                    let Ok(member) = postcard::from_bytes::<Member>(&bytes) else { return false };
-                    if member.author_id != author_id {
-                        return false;
-                    }
-
-                    let mut cache = self.member_cache.lock().await;
-                    match cache.iter_mut().find(|m| m.author_id == member.author_id) {
-                        Some(existing) => *existing = member.clone(),
-                        None => cache.push(member.clone()),
-                    }
-                    drop(cache);
-                    let _ = events.send(AppEvent::NewMember { space_id, member });
-                    return true;
-                }
-
-                let Some(claim_auth) = key.strip_prefix("member/") else { return false };
-                if claim_auth != entry.author().to_string() {
-                    return false;
-                }
-                let author_id = claim_auth.to_string();
-
-                // `del` on the members doc writes a tombstone: an entry with
-                // the same "member/{author}" key but empty content. Treat
-                // as the author leaving rather than trying (and failing) to
-                // decode it as a `Member`.
-                if entry.content_len() == 0 {
-                    self.member_cache.lock().await.retain(|m| m.author_id != author_id);
-                    let _ = events.send(AppEvent::MemberLeft { space_id, author_id });
-                    return true;
-                }
-
-                // no key: a blind relay can never decrypt this, so there's
-                // nothing to retry later either - counts as handled.
-                let Some(space_key) = self.key.as_ref() else {
-                    return true;
-                };
-
-                let Ok(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await else { return false };
-                let Ok(plaintext) = crypto::decrypt(space_key, &bytes, self.id.as_bytes()) else { return false };
-                let Ok(member) = postcard::from_bytes::<Member>(&plaintext) else { return false };
-                // the payload's self-reported author_id must also match the signer
-                if member.author_id != author_id {
-                    return false;
-                }
-
-                let mut cache = self.member_cache.lock().await;
-                match cache.iter_mut().find(|m| m.author_id == member.author_id) {
-                    Some(existing) => *existing = member.clone(),
-                    None => cache.push(member.clone()),
-                }
-                drop(cache);
-                let _ = events.send(AppEvent::NewMember { space_id, member });
-                true
-            }
-            SpaceEvents::RecordEvent => {
-                let Ok(key) = std::str::from_utf8(entry.key()) else { return false };
-
-                if key.starts_with("room/") {
-                    // blind relay: it can never read this, so there's nothing to retry
-                    let Some(space_key) = self.key.as_ref() else { return true };
-
-                    // content not synced yet: park it, ContentReady will retry
-                    let Ok(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await else { return false };
-
-                    // every failure from here on is permanent, so retrying won't help
-                    let Ok(plaintext) = crypto::decrypt(space_key, &bytes, self.id.as_bytes()) else { return true };
-                    let Ok(record) = postcard::from_bytes::<RoomRecord>(&plaintext) else { return true };
-
-                    if self.is_known_room(record.id).await {
-                        return true;
-                    }
-
-                    let (Ok(messages_ticket), Ok(media_ticket)) = (
-                        DocTicket::from_str(&record.messages_ticket),
-                        DocTicket::from_str(&record.media_ticket),
-                    ) else {
-                        eprintln!("room {} has an invalid ticket", record.id);
-                        return true;
-                    };
-
-                    let room = match Room::from_ticket(
-                        &self.docs,
-                        blobs.clone(),
-                        record.id,
-                        record.name,
-                        messages_ticket,
-                        media_ticket,
-                        self.key.clone(),
-                    )
-                    .await
-                    {
-                        Ok(room) => room,
-                        Err(e) => {
-                            eprintln!("failed to import room {}: {e:#}", record.id);
-                            return true;
-                        }
-                    };
-
-                    self.rooms.lock().await.push(room.clone());
-
-                    let label = format!("{}/{}", self.name, room.name);
-                    match room.watch(events.clone(), label, space_id).await {
-                        Ok(Some(handle)) => self.watch_handles.lock().await.push(handle),
-                        Ok(None) => {} // no key: nothing to watch
-                        Err(e) => eprintln!("failed to watch newly discovered room {}: {e:#}", room.id),
-                    }
-
-                    let _ = events.send(AppEvent::NewRoom {
-                        space_id,
-                        room_id: room.id,
-                        room_name: room.name,
-                    });
-                    return true;
-                }
-
-                if key.starts_with("room-relay/") {
-                    // this cleartext pointer exists only so a blind relay can import the room read-only
-                    if self.key.is_some() {
-                        return true;
-                    }
-
-                    // content not synced yet: park it, ContentReady will retry
-                    let Ok(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await else { return false };
-
-                    // every failure from here on is permanent, so retrying won't help
-                    let Ok(record) = postcard::from_bytes::<RoomRelayRecord>(&bytes) else { return true };
-
-                    if self.is_known_room(record.id).await {
-                        return true;
-                    }
-
-                    let (Ok(messages_ticket), Ok(media_ticket)) = (
-                        DocTicket::from_str(&record.messages_ticket),
-                        DocTicket::from_str(&record.media_ticket),
-                    ) else {
-                        eprintln!("relay room {} has an invalid ticket", record.id);
-                        return true;
-                    };
-
-                    // the relay never learns the real name; the id stands in
-                    let room = match Room::from_ticket(
-                        &self.docs,
-                        blobs.clone(),
-                        record.id,
-                        record.id.to_string(),
-                        messages_ticket,
-                        media_ticket,
-                        None,
-                    )
-                    .await
-                    {
-                        Ok(room) => room,
-                        Err(e) => {
-                            eprintln!("failed to import relay room {}: {e:#}", record.id);
-                            return true;
-                        }
-                    };
-
-                    self.rooms.lock().await.push(room.clone());
-
-                    let label = format!("{}/{}", self.name, room.name);
-                    match room.watch(events.clone(), label, space_id).await {
-                        Ok(Some(handle)) => self.watch_handles.lock().await.push(handle),
-                        Ok(None) => {} // relay: no key, nothing to watch
-                        Err(e) => eprintln!("failed to watch newly discovered room {}: {e:#}", room.id),
-                    }
-                    return true;
-                }
-
-                if key.starts_with("callroom/") {
-                    let Some(space_key) = self.key.as_ref() else { return true };
-                    let Ok(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await else { return false };
-                    let Ok(plaintext) = crypto::decrypt(space_key, &bytes, self.id.as_bytes()) else { return false };
-                    let Ok(record) = postcard::from_bytes::<CallRoomRecord>(&plaintext) else { return false };
-
-                    if !self.is_known_call_room(record.id).await {
-                        if let Ok(ticket) = DocTicket::from_str(&record.ticket) {
-                            if let Ok(room) = CallRoom::from_ticket(&self.docs, record.id, record.name.clone(), ticket, self.key.clone()).await {
-                                self.call_rooms.lock().await.push(room.clone());
-                                let label = format!("{}/call/{}", self.name, room.name);
-                                match room.watch(events.clone(), blobs.clone(), label, space_id).await {
-                                    Ok(handle) => self.watch_handles.lock().await.push(handle),
-                                    Err(e) => eprintln!("failed to watch newly discovered call room {}: {e:#}", room.id),
-                                }
-                                let _ = events.send(AppEvent::NewCallRoom {
-                                    space_id,
-                                    room_id: room.id,
-                                    room_name: room.name.clone(),
-                                });
-                            }
-                        }
-                    }
-                    return true;
-                }
-
-                if key.starts_with("callroom-relay/") {
-                    if self.key.is_some() {
-                        return true;
-                    }
-                    let Ok(bytes) = blobs.blobs().get_bytes(entry.content_hash()).await else { return false };
-                    let Ok(record) = postcard::from_bytes::<CallRoomRelayRecord>(&bytes) else { return false };
-
-                    if !self.is_known_call_room(record.id).await {
-                        if let Ok(ticket) = DocTicket::from_str(&record.ticket) {
-                            if let Ok(room) = CallRoom::from_ticket(&self.docs, record.id, record.id.to_string(), ticket, None).await {
-                                self.call_rooms.lock().await.push(room.clone());
-                                let label = format!("{}/call/{}", self.name, room.name);
-                                match room.watch(events.clone(), blobs.clone(), label, space_id).await {
-                                    Ok(handle) => self.watch_handles.lock().await.push(handle),
-                                    Err(e) => eprintln!("failed to watch newly discovered call room {}: {e:#}", room.id),
-                                }
-                            }
-                        }
-                    }
-                    return true;
-                }
-
-                true
-            }
-        }
-    }
-
-    pub async fn apply_event(
-        &self,
-        event_type: SpaceEvents,
-        pending: Arc<Mutex<HashMap<Hash, Entry>>>,
-        event: LiveEvent,
-        blobs: &FsStore,
-        events: &broadcast::Sender<AppEvent>,
-        space_id: Uuid,
-    ) {
-        match event {
-            LiveEvent::InsertLocal { entry, .. } | LiveEvent::InsertRemote { entry, .. } => {
-                let applied = self.try_apply_entry(event_type, &entry, blobs, events, space_id).await;
-                if !applied {
-                    pending.lock().await.insert(entry.content_hash(), entry);
-                }
-            }
-            LiveEvent::ContentReady { hash } => {
-                if let Some(entry) = pending.lock().await.remove(&hash) {
-                    self.try_apply_entry(event_type, &entry, blobs, events, space_id).await;
-                }
-            }
-            // only the members-doc watch counts as presence
-            LiveEvent::NeighborUp(public_key) if matches!(event_type, SpaceEvents::MemberEvent) => {
-                let _ = events.send(AppEvent::MemberOnline {
-                    space_id,
-                    endpoint_id: public_key.to_string(),
-                });
-            }
-            LiveEvent::NeighborDown(public_key) if matches!(event_type, SpaceEvents::MemberEvent) => {
-                let _ = events.send(AppEvent::MemberOffline {
-                    space_id,
-                    endpoint_id: public_key.to_string(),
-                });
-            }
-            _ => {}
-        }
-    }
-
-    pub async fn watch_members(
-        &self,
-        node: &Node,
-        blobs: FsStore,
-        label: impl Into<String>,
-    ) -> Result<()> {
-        let existing = self.list_members(&blobs).await?;
-        *self.member_cache.lock().await = existing;
-
-        let space = self.clone();
-        let doc = self.members.clone();
-        let pending = self.pending_member.clone();
-        let label = label.into();
-        let events = node.events.clone();
-        let space_id = self.id();
-
-        let handle = crate::sealed_doc::watch_doc(doc, label, move |event| {
-            let space = space.clone();
-            let pending = pending.clone();
-            let blobs = blobs.clone();
-            let events = events.clone();
-
-            async move {
-                space.apply_event(SpaceEvents::MemberEvent, pending, event, &blobs, &events, space_id).await;
-            }
-        }).await?;
-
-        self.watch_handles.lock().await.push(handle);
-        Ok(())
-    }
-
-    pub async fn watch_info(
-        &self,
-        node: &Node,
-        blobs: FsStore,
-        label: impl Into<String>,
-    ) -> Result<()> {
-        let doc = self.info.clone();
-        let space = self.clone();
-        let pending = self.pending_room.clone();
-        let label = label.into();
-        let events = node.events.clone();
-        let space_id = self.id();
-
-        let handle = crate::sealed_doc::watch_doc(doc, label, move |event| {
-            let space = space.clone();
-            let pending = pending.clone();
-            let blobs = blobs.clone();
-            let events = events.clone();
-
-            async move {
-                space.apply_event(SpaceEvents::RecordEvent, pending, event, &blobs, &events, space_id).await;
-            }
-        }).await?;
-
-        self.watch_handles.lock().await.push(handle);
-        Ok(())
-    }
 
     pub fn id(&self) -> Uuid {
         self.id
@@ -1037,13 +778,37 @@ impl Space {
         self.author
     }
 
-    /// The author this node writes to the space with
+    /// The author this node writes to the space with.
     pub fn writable_author(&self) -> Result<AuthorId> {
-        self.author
-            .context("this space has no writable author")
+        self.author.context("this space has no writable author")
     }
 
     pub fn name(&self) -> &str {
         &self.name
     }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// For an entry under `prefix` whose key names an author (`member/<author>`,
+/// `relay/<author>`): that author, but only if it's the entry's own signer.
+/// Nobody can write, update or tombstone someone else's record.
+fn own_key_author(entry: &Entry, prefix: &str) -> Option<String> {
+    let key = std::str::from_utf8(entry.key()).ok()?;
+    let claimed = key.strip_prefix(prefix)?;
+    let signer = entry.author().to_string();
+    (claimed == signer).then_some(signer)
+}
+
+/// Decode a member record. Accepted only if both the doc key and the
+/// payload's `author_id` name the entry's signer.
+fn decode_member(entry: &Entry, prefix: &str, bytes: &[u8]) -> Option<Member> {
+    let author = own_key_author(entry, prefix)?;
+    let member: Member = postcard::from_bytes(bytes).ok()?;
+    (member.author_id == author).then_some(member)
 }

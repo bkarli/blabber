@@ -1,7 +1,6 @@
 use anyhow::Result;
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler};
-use iroh_blobs::store::fs::FsStore;
 use tokio::sync::broadcast;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -475,7 +474,6 @@ pub struct CallRoomProtocol {
     room_spaces: RoomSpaceMap, //to resolve room_id into space_id to correclty create the resulting event.
     events: broadcast::Sender<crate::events::AppEvent>, // for publishing newcallparticipant event
     spaces: SpaceRegistry, // node's spaces, to check the dialer is a member
-    blobs: FsStore, // to read member records straight from the members doc
 }
 
 impl CallRoomProtocol {
@@ -484,19 +482,18 @@ impl CallRoomProtocol {
         room_spaces: RoomSpaceMap,
         events: broadcast::Sender<crate::events::AppEvent>,
         spaces: SpaceRegistry,
-        blobs: FsStore,
     ) -> Self {
-        Self { active_rooms, room_spaces, events, spaces, blobs }
+        Self { active_rooms, room_spaces, events, spaces }
     }
 
-    /// True if endpoint_id belongs to a member of the space. Reads the members
-    /// doc directly, not `member_cache`: the cache can permanently miss records
-    /// that synced between its initial seed and its live subscription.
+    /// True if endpoint_id belongs to a (non-relay) member of the space.
+    /// Reads the members doc directly, so it doesn't depend on the watcher
+    /// having caught up.
     async fn is_space_member(&self, space_id: Uuid, endpoint_id: &str) -> bool {
         let Some(space) = self.spaces.find(space_id) else {
             return false;
         };
-        let Ok(members) = space.list_members(&self.blobs).await else {
+        let Ok(members) = space.list_members().await else {
             return false;
         };
         members

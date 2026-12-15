@@ -122,7 +122,7 @@ impl CallRoom {
         let room_id = self.id;
         let key = self.key.clone();
 
-        let handle = crate::node::watch_doc(doc, label, move |event| {
+        let handle = crate::sealed_doc::watch_doc(doc, label, move |event| {
             let pending = pending.clone();
             let blobs = blobs.clone();
             let events = events.clone();

@@ -133,7 +133,6 @@ pub async fn get_media(
 ) -> Result<Option<String>, String> {
     let node_guard = state.node.lock().await;
     let node = require_node(&node_guard)?;
-    let blobs = node.blobs.clone().ok_or("Blobs not created yet")?;
     let room = node.space(space_id).stringify_err()?.room(room_id).await.stringify_err()?;
 
     let bytes = room.get_media(&media_key).await.stringify_err()?;
@@ -148,7 +147,6 @@ pub async fn list_messages(
 ) -> Result<Vec<blabber_core::room::Message>, String> {
     let node_guard = state.node.lock().await;
     let node = require_node(&node_guard)?;
-    let blobs = node.blobs.clone().ok_or("Blobs not created yet")?;
     let room = node.space(space_id).stringify_err()?.room(room_id).await.stringify_err()?;
 
     room.list_messages().await.stringify_err()

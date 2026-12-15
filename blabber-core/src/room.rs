@@ -1,4 +1,5 @@
 use std::{collections::HashMap, sync::Arc, time::{SystemTime, UNIX_EPOCH}};
+use crate::sealed_doc::Change;
 use base64::{engine::general_purpose::STANDARD as base64_engine, Engine as _};
 use image::imageops::FilterType;
 
@@ -12,6 +13,9 @@ use serde::{Serialize, Deserialize};
 use zeroize::Zeroizing;
 
 use crate::{crypto, events::AppEvent, sealed_doc::SealedDoc};
+
+const MSG_PREFIX: &str = "msg/";
+const MEDIA_PREFIX: &str = "media/";
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Message {
@@ -256,24 +260,26 @@ impl Room {
     ) -> Result<Option<JoinHandle<()>>> {
         let Some(sealed) = &self.sealed else { return Ok(None) };
 
-        *self.cache.lock().await = self.list_messages().await?;
+        self.cache.lock().await.clear();
 
         let cache = self.cache.clone();
-        let label = label.into();
         let room_id = self.id;
-        
+
         let handle = sealed
             .messages
-            .watch(label, "msg/", move |entry, plaintext| {
+            .watch(label, MSG_PREFIX, move |entry, change| {
                 let cache = cache.clone();
                 let events = events.clone();
                 async move {
+                    // messages are never deleted, so a tombstone means nothing here
+                    let Change::Put(plaintext) = change else { return };
                     let Some(message) = Room::decode_verified(&entry, &plaintext) else { return };
                     cache.lock().await.push(message.clone());
                     let _ = events.send(AppEvent::NewMessage { space_id, room_id, message });
                 }
             })
             .await?;
+
         Ok(Some(handle))
     }
 }

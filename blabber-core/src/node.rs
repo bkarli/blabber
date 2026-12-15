@@ -5,13 +5,9 @@ use anyhow::{Context, Result};
 use iroh::{protocol::Router, Endpoint, SecretKey, endpoint::presets};
 use iroh_blobs::store::fs::FsStore;
 use iroh_blobs::{ALPN as BLOBS_ALPN, BlobsProtocol};
-use iroh_docs::api::Doc;
-use iroh_docs::engine::LiveEvent;
 use iroh_docs::{protocol::Docs, AuthorId, ALPN as DOCS_ALPN};
 use iroh_gossip::{Gossip, ALPN as GOSSIP_ALPN};
-use n0_future::StreamExt;
 use tokio::sync::broadcast;
-use tokio::task::JoinHandle;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -178,7 +174,6 @@ impl Node {
             self.room_spaces.clone(),
             self.events.clone(),
             self.spaces.clone(),
-            blobs.clone(),
         );
 
         let router = Router::builder(endpoint)
@@ -208,28 +203,28 @@ impl Node {
         Ok(author_id)
     }
 
-    /// Starts a space's members/info live-sync watchers - shared by every
-    /// path that ends up with a freshly constructed `Space`.
-    async fn watch_space(&self, space: &Space, blobs: FsStore) -> Result<()> {
-        let label = format!("{}/members", space.name());
-        space.watch_members(self, blobs.clone(), label).await?;
-        let label = format!("{}/info", space.name());
-        space.watch_info(self, blobs, label).await?;
-        Ok(())
+    /// Starts every live watcher of a space (members, presence, rooms, call
+    /// rooms). Each one first delivers what's already in its doc, so there's
+    /// no separate catch-up step.
+    async fn watch_space(&self, space: &Space) -> Result<()> {
+        space.watch(self.events.clone()).await
     }
 
     /// start of the create new space flow. Generates space id and per space author.
     pub async fn create_space(&self, name: impl Into<String>) -> Result<Space> {
         let docs = self.require_docs()?;
+        let blobs = self.require_blobs()?.clone();
         let endpoint_id = self.require_endpoint()?.id().to_string();
 
         let space_id = Uuid::new_v4();
         let author = self.space_author(space_id).await?;
 
-        let space = Space::new(docs, space_id, author, endpoint_id, self.identity.display_name.clone(), name).await?;
-        self.watch_space(&space, self.require_blobs()?.clone()).await?;
+        let space = Space::new(docs, blobs, space_id, author, endpoint_id, self.identity.display_name.clone(), name).await?;
 
+        // announce the space before watching it: the watchers emit NewRoom /
+        // NewMember right away, and the UI should already know the space then
         self.add_space(&space);
+        self.watch_space(&space).await?;
         Ok(space)
     }
 
@@ -239,13 +234,13 @@ impl Node {
             return Ok(existing);
         }
         let docs = self.require_docs()?;
+        let blobs = self.require_blobs()?.clone();
         let endpoint_id = self.require_endpoint()?.id().to_string();
         let author = self.space_author(invite.space_id).await?;
 
-        let space = Space::from_invite(docs, invite, author, endpoint_id, self.identity.display_name.clone()).await?;
-        self.watch_space(&space, self.require_blobs()?.clone()).await?;
-
+        let space = Space::from_invite(docs, blobs, invite, author, endpoint_id, self.identity.display_name.clone()).await?;
         self.add_space(&space);
+        self.watch_space(&space).await?;
         Ok(space)
     }
 
@@ -257,13 +252,13 @@ impl Node {
             return Ok(existing);
         }
         let docs = self.require_docs()?;
+        let blobs = self.require_blobs()?.clone();
         let endpoint_id = self.require_endpoint()?.id().to_string();
         let author = self.space_author(invite.space_id).await?;
 
-        let space = Space::from_relay_invite(docs, invite, author, endpoint_id, self.identity.display_name.clone()).await?;
-        self.watch_space(&space, self.require_blobs()?.clone()).await?;
-
+        let space = Space::from_relay_invite(docs, blobs, invite, author, endpoint_id, self.identity.display_name.clone()).await?;
         self.add_space(&space);
+        self.watch_space(&space).await?;
         Ok(space)
     }
 
@@ -286,26 +281,29 @@ impl Node {
 
         self.storage()?.remove_space(space_id).await
     }
-    
+
     pub async fn persist_space(&self, space: &Space) -> Result<()> {
         let encrypted = space.encrypted_invite(&self.local_storage_key()).await?;
         self.storage()?.save_invite(space.id(), encrypted).await
     }
-    
-    pub async fn load_spaces(&mut self) -> Result<Vec<Space>> {
-        // load all necessary option fields.
+
+    /// Rebuilds every stored space on startup and starts its watchers.
+    /// Call once: `from_invite` rewrites our member record, and a second
+    /// call would start a second set of watchers.
+    pub async fn load_spaces(&self) -> Result<Vec<Space>> {
         let docs = self.require_docs()?;
+        let blobs = self.require_blobs()?;
         let endpoint_id = self.require_endpoint()?.id().to_string();
         let display_name = self.identity.display_name.clone();
-        let blobs = self.require_blobs()?;
+        let storage_key = self.local_storage_key();
 
         let mut spaces = Vec::new();
 
-        // decode each stored invite as a member invite first.
+        // decode each stored invite as a member invite first, then as a relay invite
         for stored in self.storage()?.load_invites().await? {
             let space_id = stored.space_id;
             let encrypted = stored.encrypted;
-            let storage_key = self.local_storage_key();
+
             let space = if let Ok(invite) = Invite::deserialize_invite_encrypted(&encrypted, &storage_key) {
                 let author = match self.space_author(invite.space_id).await {
                     Ok(author) => author,
@@ -314,14 +312,8 @@ impl Node {
                         continue;
                     }
                 };
-                Space::from_invite(
-                    docs,
-                    invite,
-                    author,
-                    endpoint_id.clone(),
-                    display_name.clone(),
-                ).await?
-            } else { // if not a member invite check for relay invite.
+                Space::from_invite(docs, blobs.clone(), invite, author, endpoint_id.clone(), display_name.clone()).await?
+            } else {
                 match RelayInvite::deserialize_invite_encrypted(&encrypted, &storage_key) {
                     Ok(invite) => {
                         let author = match self.space_author(invite.space_id).await {
@@ -331,7 +323,7 @@ impl Node {
                                 continue;
                             }
                         };
-                        Space::from_relay_invite(docs, invite, author, endpoint_id.clone(), display_name.clone()).await?
+                        Space::from_relay_invite(docs, blobs.clone(), invite, author, endpoint_id.clone(), display_name.clone()).await?
                     }
                     Err(e) => {
                         eprintln!("skipping unreadable space {space_id}: {e}");
@@ -340,47 +332,15 @@ impl Node {
                 }
             };
 
-            // if space is reconstructed, sync all the rooms.
-            space
-                .sync_rooms(self, blobs)
+            self.add_space(&space);
+            self.watch_space(&space)
                 .await
-                .map_err(|error| {
-                    anyhow::anyhow!("failed to sync rooms for space {space_id}: {error}")
-                })?;
-
-            space
-                .sync_call_rooms(self, blobs)
-                .await
-                .map_err(|error| {
-                    anyhow::anyhow!("failed to sync call rooms for space {space_id}: {error}")
-                })?;
-
-            // load the members of a space.
-            let label = format!("{}/members", space.name());
-            space.watch_members(self, blobs.clone(), label).await
-                .map_err(|error| anyhow::anyhow!("failed to watch members for space {space_id}: {error}"))?;
-
-            let label = format!("{}/info", space.name());
-            space.watch_info(self, blobs.clone(), label).await
-                .map_err(|error| anyhow::anyhow!("failed to watch info for space {space_id}: {error}"))?;
+                .with_context(|| format!("failed to watch space {space_id}"))?;
 
             spaces.push(space);
         }
 
-        for space in &spaces {
-            self.add_space(space);
-        }
         Ok(spaces)
-    }
-
-    /// Thin wrapper around the free `watch_doc` so callers already holding
-    /// a `&Node` don't need a separate import.
-    pub async fn watch_doc<F, Fut>(&self, doc: Doc, label: impl Into<String>, on_event: F) -> Result<JoinHandle<()>>
-    where
-        F: Fn(LiveEvent) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = ()> + Send + 'static,
-    {
-        watch_doc(doc, label, on_event).await
     }
 
     pub async fn shutdown(self) -> Result<()> {
@@ -595,26 +555,6 @@ impl Node {
     }
 }
 
-pub async fn watch_doc<F, Fut>(doc: Doc, label: impl Into<String>, on_event: F) -> Result<JoinHandle<()>>
-where
-    F: Fn(LiveEvent) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = ()> + Send + 'static,
-{
-    let label = label.into();
-    let events = doc.subscribe().await?;
-    let handle = tokio::spawn(async move {
-        let mut events = std::pin::pin!(events);
-        while let Some(event) = events.next().await {
-            match event {
-                Ok(event) => on_event(event).await,
-                Err(e) => eprintln!("[{label}] event error: {e}"),
-            }
-        }
-    });
-
-    Ok(handle)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -641,15 +581,7 @@ mod tests {
             joined_at: 0,
             is_relay: false,
         };
-        let key = format!("member/{bob_author}");
-        let space_key = space.key().context("space has no key")?;
-        let plaintext = postcard::to_allocvec(&bob).context("failed to encode member")?;
-        let value = crate::crypto::encrypt(&space_key, &plaintext, space.id().as_bytes())
-            .context("failed to encrypt member")?;
-        space
-            .members
-            .set_bytes(bob_author, key.into_bytes(), value)
-            .await?;
+        space.put_member(bob_author, &bob).await?;
 
         let found = tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {

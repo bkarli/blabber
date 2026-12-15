@@ -101,19 +101,9 @@ pub async fn join_space(
     // returns the existing space if this node already joined it
     let space = node.join_space(invite).await.stringify_err()?;
 
+    // rooms already published in the space's info doc are picked up by the
+    // space's watchers, which `join_space` has started
     node.persist_space(&space).await.stringify_err()?;
-
-    // discover any rooms already published in the space's info doc
-    let blobs = node.blobs.clone().ok_or("Blobs not created yet")?;
-    space
-        .sync_rooms(node, &blobs)
-        .await
-        .stringify_err()?;
-
-    space
-        .sync_call_rooms(node, &blobs)
-        .await
-        .stringify_err()?;
 
     Ok(SpaceInfo::from(&space))
 }
@@ -133,10 +123,8 @@ pub async fn leave_space(
 #[tauri::command]
 pub async fn list_members(state: State<'_, AppState>, space_id: Uuid) -> Result<Vec<Member>, String> {
     let node_guard = state.node.lock().await;
-    let node = require_node(&node_guard)?;
-    let blobs = node.blobs.as_ref().ok_or("Blobs not ready")?;
-    let space = node.space(space_id).stringify_err()?;
-    space.list_members(blobs).await.stringify_err()
+    let space = require_node(&node_guard)?.space(space_id).stringify_err()?;
+    space.list_members().await.stringify_err()
 }
 
 /// Whether a peers currently-active connection path is a direct P2P route
@@ -179,9 +167,8 @@ pub async fn list_connection_types(
     let node_guard = state.node.lock().await;
     let node = require_node(&node_guard)?;
     let endpoint = node.endpoint.as_ref().ok_or("Endpoint not ready")?;
-    let blobs = node.blobs.as_ref().ok_or("Blobs not ready")?;
     let space = node.space(space_id).stringify_err()?;
-    let members = space.list_members(blobs).await.stringify_err()?;
+    let members = space.list_members().await.stringify_err()?;
 
     let mut result = std::collections::HashMap::new();
     for member in members {
