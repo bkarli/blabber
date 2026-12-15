@@ -123,7 +123,7 @@ function formatTime(ms: number) {
           </Avatar>
         </MessageAvatar>
         <MessageContent class="flex-1 min-w-0">
-          <div class="mb-1 flex items-baseline gap-2">
+          <div class="mb-1 flex items-baseline gap-2" :class="{ 'self-end': group.isOwn }">
             <span class="text-sm font-semibold" :class="group.isOwn ? 'text-title-you' : 'text-title-name'">{{ displayName(group.author) }}</span>
             <span class="text-xs text-muted-foreground">{{ formatTime(group.sentAt) }}</span>
           </div>
