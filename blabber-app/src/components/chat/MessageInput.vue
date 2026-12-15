@@ -2,7 +2,6 @@
 import { ref } from 'vue';
 import PxTextField from '@/components/pixel/PxTextField.vue';
 import PxButton from '@/components/pixel/PxButton.vue';
-import { open } from '@tauri-apps/plugin-dialog';
 import { useAppStore } from '@/stores/app';
 import PxIcon from '@/components/pixel/PxIcon.vue';
 
@@ -27,38 +26,25 @@ async function send() {
   }
 }
 
-async function pickImage() {
-  const selected = await open({
-    multiple: false,
-    filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }],
-  });
-  if (!selected) return;
-
+async function upload(send: (spaceId: string, roomId: string) => Promise<void>) {
+  if (sending.value) return;
+  sending.value = true;
   try {
-    await store.sendImage(props.spaceId, props.roomId, selected as string);
+    await send(props.spaceId, props.roomId);
   } catch (e) {
-    console.error('failed to send image', e);
-  }
-}
-
-async function pickFile() {
-  const selected = await open({ multiple: false });
-  if (!selected) return;
-
-  try {
-    await store.sendFile(props.spaceId, props.roomId, selected as string);
-  } catch (e) {
-    console.error('failed to send file', e);
+    console.error('failed to upload', e);
+  } finally {
+    sending.value = false;
   }
 }
 </script>
 
 <template>
   <div class="flex h-16 gap-2 px-line-t p-3">
-    <PxButton frame="ghostbutton" class="self-center" :disabled="sending" @click="pickImage">
+    <PxButton frame="ghostbutton" class="self-center" :disabled="sending" @click="upload(store.sendImage)">
       <PxIcon name="image" />
     </PxButton>
-    <PxButton frame="ghostbutton" class="self-center" :disabled="sending" @click="pickFile">
+    <PxButton frame="ghostbutton" class="self-center" :disabled="sending" @click="upload(store.sendFile)">
       <PxIcon name="paperclip" />
     </PxButton>
     <PxTextField

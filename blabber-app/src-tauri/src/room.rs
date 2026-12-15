@@ -1,9 +1,9 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use blabber_core::room::MessageView;
 use blabber_core::space::RoomInfo;
 use tauri::State;
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 use uuid::Uuid;
 use base64::{engine::general_purpose::STANDARD as base64_engine, Engine as _};
 
@@ -50,9 +50,26 @@ pub async fn send_message(
     room.send_message(author, content).await.stringify_err()
 }
 
+const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
+
+fn file_dialog(window: &tauri::Window) -> FileDialogBuilder<tauri::Wry> {
+    let builder = window.dialog().file();
+    #[cfg(desktop)]
+    let builder = builder.set_parent(window);
+    builder
+}
+
+async fn pick_upload(builder: FileDialogBuilder<tauri::Wry>) -> Result<Option<PathBuf>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    builder.pick_file(move |path| {
+        let _ = tx.send(path);
+    });
+    rx.await.stringify_err()?.map(|p| p.into_path().stringify_err()).transpose()
+}
+
 /// File name and mime type of a file picked.
-fn file_meta(path: &str, fallback_name: &str) -> (String, String) {
-    let filename = std::path::Path::new(path)
+fn file_meta(path: &Path, fallback_name: &str) -> (String, String) {
+    let filename = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(fallback_name)
@@ -63,38 +80,43 @@ fn file_meta(path: &str, fallback_name: &str) -> (String, String) {
 
 #[tauri::command]
 pub async fn send_image(
+    window: tauri::Window,
     state: State<'_, AppState>,
     space_id: Uuid,
     room_id: Uuid,
-    path: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
+    let dialog = file_dialog(&window).add_filter("Images", IMAGE_EXTENSIONS);
+    let Some(path) = pick_upload(dialog).await? else { return Ok(false) };
+    let data = tokio::fs::read(&path).await.stringify_err()?;
+    let (filename, mime) = file_meta(&path, "image");
+
     let node_guard = state.node.lock().await;
     let space = require_node(&node_guard)?.space(space_id).stringify_err()?;
     let author = space.writable_author().stringify_err()?;
     let room = space.room(room_id).await.stringify_err()?;
 
-    let data = tokio::fs::read(&path).await.stringify_err()?;
-    let (filename, mime) = file_meta(&path, "image");
-
-    room.send_image(author, filename, mime, data).await.stringify_err()
+    room.send_image(author, filename, mime, data).await.stringify_err()?;
+    Ok(true)
 }
 
 #[tauri::command]
 pub async fn send_file(
+    window: tauri::Window,
     state: State<'_, AppState>,
     space_id: Uuid,
     room_id: Uuid,
-    path: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
+    let Some(path) = pick_upload(file_dialog(&window)).await? else { return Ok(false) };
+    let data = tokio::fs::read(&path).await.stringify_err()?;
+    let (filename, mime) = file_meta(&path, "file");
+
     let node_guard = state.node.lock().await;
     let space = require_node(&node_guard)?.space(space_id).stringify_err()?;
     let author = space.writable_author().stringify_err()?;
     let room = space.room(room_id).await.stringify_err()?;
 
-    let data = tokio::fs::read(&path).await.stringify_err()?;
-    let (filename, mime) = file_meta(&path, "file");
-
-    room.send_file(author, filename, mime, data).await.stringify_err()
+    room.send_file(author, filename, mime, data).await.stringify_err()?;
+    Ok(true)
 }
 
 /// Returns the media as base64, or `None` if it isn't in the store (not
@@ -123,13 +145,8 @@ pub async fn save_media(
         .ok_or("File not synced yet")?;
     let name = Path::new(&filename).file_name().and_then(|n| n.to_str()).unwrap_or("file");
 
-    let mut builder = window.dialog().file().set_file_name(name);
-    #[cfg(desktop)]
-    {
-        builder = builder.set_parent(&window);
-    }
     let (tx, rx) = tokio::sync::oneshot::channel();
-    builder.save_file(move |path| {
+    file_dialog(&window).set_file_name(name).save_file(move |path| {
         let _ = tx.send(path);
     });
     let Some(path) = rx.await.stringify_err()? else { return Ok(()) };

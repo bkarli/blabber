@@ -363,13 +363,16 @@ export const useAppStore = defineStore('app', {
       useSoundEffectsStore().play('message-send');
     },
 
-    async sendImage(spaceId: string, roomId: string, path: string) {
-      await invoke<void>('send_image', { spaceId, roomId, path });
-      useSoundEffectsStore().play('message-send');
+    async sendImage(spaceId: string, roomId: string) {
+      if (await invoke<boolean>('send_image', { spaceId, roomId })) {
+        useSoundEffectsStore().play('message-send');
+      }
     },
 
-    async sendFile(spaceId: string, roomId: string, path: string) {
-      await invoke<void>('send_file', { spaceId, roomId, path });
+    async sendFile(spaceId: string, roomId: string) {
+      if (await invoke<boolean>('send_file', { spaceId, roomId })) {
+        useSoundEffectsStore().play('message-send');
+      }
     },
 
     async getMedia(spaceId: string, roomId: string, mediaKey: string) {
