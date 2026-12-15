@@ -1791,6 +1791,12 @@ public enum AppEventFfi {
     )
     case callStateChanged(call: CallStateFfi?
     )
+    /**
+     * Core cued a sound effect (e.g. "call-join"); the app plays it natively.
+     * FFI-only: core has no audio output on iOS.
+     */
+    case soundEffect(name: String
+    )
 }
 
 
@@ -1842,6 +1848,9 @@ public struct FfiConverterTypeAppEventFfi: FfiConverterRustBuffer {
         )
         
         case 12: return .callStateChanged(call: try FfiConverterOptionTypeCallStateFfi.read(from: &buf)
+        )
+        
+        case 13: return .soundEffect(name: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -1925,6 +1934,11 @@ public struct FfiConverterTypeAppEventFfi: FfiConverterRustBuffer {
         case let .callStateChanged(call):
             writeInt(&buf, Int32(12))
             FfiConverterOptionTypeCallStateFfi.write(call, into: &buf)
+            
+        
+        case let .soundEffect(name):
+            writeInt(&buf, Int32(13))
+            FfiConverterString.write(name, into: &buf)
             
         }
     }

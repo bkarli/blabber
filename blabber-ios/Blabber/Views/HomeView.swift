@@ -31,7 +31,9 @@ struct HomeView: View {
                 roomColumn
             }
             .padding(.horizontal, 6)
-            .padding(.bottom, 20)
+            // Stay inside the bottom safe area: closer to the edge, the
+            // iPhone's rounded display corners cut off the panel corners.
+            .padding(.bottom, 6)
 
             SettingsDrawer(isPresented: $showSettings)
         }
@@ -42,7 +44,6 @@ struct HomeView: View {
             }
         }
         .background(Theme.chat.ignoresSafeArea())
-        .ignoresSafeArea(.container, edges: .bottom)
         .toolbar(.hidden, for: .navigationBar)
         .pxDialog(isPresented: $showAddSpace, title: "Add a space") {
             AddSpaceForm { space in

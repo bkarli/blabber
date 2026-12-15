@@ -46,8 +46,12 @@ pub struct BlabberClient {
     /// drives blabber-core's cpal-free PCM bridge. `None` when not in a call.
     /// Accessed directly (not via the tokio runtime) so the audio engine's
     /// capture and render callbacks stay on the real-time path.
+    ///
+    /// Kept in step with the node's current call by `sync_ios_call`. Held as an
+    /// `Arc` so the audio callbacks clone it out under a short lock and do the
+    /// encoding/mixing outside it, never blocking each other.
     #[cfg(target_os = "ios")]
-    ios_call: StdMutex<Option<blabber_core::channel::IosActiveCall>>,
+    ios_call: StdMutex<Option<Arc<blabber_core::channel::IosActiveCall>>>,
 }
 
 impl BlabberClient {
@@ -61,6 +65,38 @@ impl BlabberClient {
         let dir = self.data_dir.join("identities");
         std::fs::create_dir_all(&dir).map_err(|e| BlabberError::Message(e.to_string()))?;
         Ok(dir)
+    }
+
+    /// Makes the native voice bridge match the node's current call: keeps it
+    /// for the same room (so a repeated join doesn't restart the encoder at
+    /// sequence 0, which peers would drop as old packets), replaces it for a
+    /// new room, and clears it when there is no call (left, failed join, left
+    /// the space, logged out).
+    #[cfg(target_os = "ios")]
+    fn sync_ios_call(&self, node: Option<&Node>) {
+        let room_id = node.and_then(|n| n.current_call()).map(|c| c.room_id);
+        let mut slot = self.ios_call.lock().unwrap();
+        if slot.as_ref().map(|c| c.room_id()) == room_id {
+            return;
+        }
+        *slot = None;
+        let (Some(room_id), Some(node)) = (room_id, node) else { return };
+        let channel = node.active_call_rooms.lock().unwrap().get(&room_id).cloned();
+        if let Some(channel) = channel {
+            match blabber_core::channel::IosActiveCall::start(channel, node.sound.clone()) {
+                Ok(call) => *slot = Some(Arc::new(call)),
+                Err(e) => eprintln!("[ios voice] failed to start call audio: {e:#}"),
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn sync_ios_call(&self, _node: Option<&Node>) {}
+
+    /// The live voice bridge, cloned out so the caller works without the lock.
+    #[cfg(target_os = "ios")]
+    fn current_ios_call(&self) -> Option<Arc<blabber_core::channel::IosActiveCall>> {
+        self.ios_call.lock().unwrap().clone()
     }
 
     fn identity_path(&self, display_name: &str) -> FfiResult<PathBuf> {
@@ -206,7 +242,10 @@ impl BlabberClient {
         let space_id = parse_uuid(&space_id)?;
         self.block_on(async {
             let guard = self.node.lock().await;
-            require_node(&guard)?.leave_space(space_id).await?;
+            let result = require_node(&guard)?.leave_space(space_id).await;
+            // leaving the space may have ended our call in it
+            self.sync_ios_call(guard.as_ref());
+            result?;
             Ok(())
         })
     }
@@ -368,24 +407,18 @@ impl BlabberClient {
         self.block_on(async {
             let guard = self.node.lock().await;
             let node = require_node(&guard)?;
-            let state: CallStateFfi = node.join_call(space_id, room_id).await?.into();
-            // Hand the just-joined call's shared channel to the native voice
-            // bridge; the AVAudioEngine backend then pumps PCM through it.
-            #[cfg(target_os = "ios")]
-            {
-                let channel = node.active_call_rooms.lock().unwrap().get(&room_id).cloned();
-                if let Some(channel) = channel {
-                    match blabber_core::channel::IosActiveCall::start(channel) {
-                        Ok(call) => *self.ios_call.lock().unwrap() = Some(call),
-                        Err(e) => eprintln!("[ios voice] failed to start call audio: {e:#}"),
-                    }
-                }
-            }
-            Ok(state)
+            let result = node.join_call(space_id, room_id).await;
+            // Hand the joined call's shared channel to the native voice bridge
+            // (the AVAudioEngine backend pumps PCM through it). Also runs on
+            // failure: a failed join may already have ended the previous call.
+            self.sync_ios_call(Some(node));
+            Ok(result?.into())
         })
     }
 
     pub fn leave_call_room(&self) -> FfiResult<()> {
+        // Stop sending and playing audio right away, even if the node lock is
+        // busy for a moment.
         #[cfg(target_os = "ios")]
         if let Some(call) = self.ios_call.lock().unwrap().take() {
             call.hang_up();
@@ -395,24 +428,17 @@ impl BlabberClient {
             if let Some(node) = guard.as_ref() {
                 node.leave_call().await;
             }
+            self.sync_ios_call(guard.as_ref());
             Ok(())
         })
     }
 
     pub fn set_muted(&self, muted: bool) -> FfiResult<Option<CallStateFfi>> {
-        #[cfg(target_os = "ios")]
-        if let Some(call) = self.ios_call.lock().unwrap().as_ref() {
-            call.set_muted(muted);
-        }
+        // The node's sound handler holds the one mute flag: the voice bridge
+        // reads it, and the returned state and CallStateChanged event report it.
         self.block_on(async {
             let guard = self.node.lock().await;
-            // The stub SoundHandler on iOS always reports unmuted, so reflect the
-            // caller's requested state in the returned snapshot.
-            Ok(require_node(&guard)?.set_muted(muted).map(|state| {
-                let mut state: CallStateFfi = state.into();
-                state.muted = muted;
-                state
-            }))
+            Ok(require_node(&guard)?.set_muted(muted).map(Into::into))
         })
     }
 
@@ -422,10 +448,8 @@ impl BlabberClient {
     /// muted. A no-op on non-iOS targets. Real-time safe (no runtime, no block).
     pub fn push_voice_frames(&self, samples: Vec<f32>) {
         #[cfg(target_os = "ios")]
-        if let Ok(guard) = self.ios_call.try_lock() {
-            if let Some(call) = guard.as_ref() {
-                call.push_capture(&samples);
-            }
+        if let Some(call) = self.current_ios_call() {
+            call.push_capture(&samples);
         }
         #[cfg(not(target_os = "ios"))]
         let _ = samples;
@@ -437,10 +461,8 @@ impl BlabberClient {
     pub fn render_voice_frames(&self, count: u32) -> Vec<f32> {
         let mut out = vec![0.0f32; count as usize];
         #[cfg(target_os = "ios")]
-        if let Ok(guard) = self.ios_call.try_lock() {
-            if let Some(call) = guard.as_ref() {
-                call.render_playback(&mut out);
-            }
+        if let Some(call) = self.current_ios_call() {
+            call.render_playback(&mut out);
         }
         out
     }
@@ -458,6 +480,16 @@ impl BlabberClient {
         }
 
         let mut node = Node::new(identity);
+        // Core has no audio output on iOS; forward its sound effects (with its
+        // rules, e.g. one receive sound per batch of messages) to the app.
+        // iOS-only: there the FFI always links core's audio-free stub (a
+        // workspace build for the desktop unifies in the real SoundHandler).
+        #[cfg(target_os = "ios")]
+        if let Some(listener) = self.listener.lock().unwrap().clone() {
+            node.sound.set_effect_hook(Some(Arc::new(move |name: &str| {
+                listener.on_event(AppEventFfi::SoundEffect { name: name.to_string() });
+            })));
+        }
         node.run(&self.data_dir).await?;
 
         let bridge = self.spawn_event_bridge(&node);
@@ -477,6 +509,7 @@ impl BlabberClient {
         if let Some(bridge) = self.event_bridge.lock().unwrap().take() {
             bridge.abort();
         }
+        self.sync_ios_call(None);
         if let Some(node) = node {
             node.shutdown().await?;
         }

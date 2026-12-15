@@ -135,7 +135,7 @@ struct PxDrawer<Header: View, Content: View>: View {
                 .pxFrame("segment")
                 .frame(width: 296)
                 .padding(.trailing, 6)
-                .padding(.bottom, 20)
+                .padding(.bottom, 6)
                 .transition(.move(edge: .trailing))
             }
         }

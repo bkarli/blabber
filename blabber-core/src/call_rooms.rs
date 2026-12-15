@@ -79,6 +79,27 @@ impl CallRoom {
         Ok(())
     }
 
+    /// Marks `author` as out of the call if an earlier session left it listed as
+    /// active (the app was killed or crashed mid-call, so `leave_call` never
+    /// ran). Returns whether anything changed. A no-op on a blind relay.
+    pub async fn clear_stale_membership(&self, author: AuthorId, blobs: &FsStore) -> Result<bool> {
+        let Some(key) = self.key.as_ref() else {
+            return Ok(false);
+        };
+        let doc_key = format!("{MEMBER_PREFIX}{author}");
+        let Some(entry) = self.call_log.get_exact(author, doc_key.as_bytes(), false).await? else {
+            return Ok(false);
+        };
+        let Some(membership) = read_membership(&entry, blobs, key, self.id).await else {
+            return Ok(false);
+        };
+        if !membership.active {
+            return Ok(false);
+        }
+        self.set_membership(author, membership.endpoint_id, false).await?;
+        Ok(true)
+    }
+
     /// List the endpoint ids of members currently marked active in this room.
     pub async fn list_active_members(&self, blobs: FsStore) -> Result<Vec<String>> {
         // a blind relay has no key, so it never learns who's in a call

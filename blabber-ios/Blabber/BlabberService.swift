@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 
 /// Observable store wrapping the Rust `BlabberClient`. Owns the client, runs its
 /// (blocking) calls off the main thread, and maintains the same state model and
@@ -25,8 +26,17 @@ final class BlabberService: ObservableObject {
     @Published var messagesByRoom: [String: [MessageViewFfi]] = [:]
     @Published var unreadRoomIds: Set<String> = []
     @Published var participantsByRoom: [String: [String]] = [:]
+    /// The current call. Every way a call starts or ends (join, hang-up,
+    /// leaving the space, logout, core events) goes through here, so the
+    /// native audio engine is started and stopped in this one place.
     @Published var call: CallStateFfi? {
-        didSet { if call == nil { callMinimized = false } }
+        didSet {
+            if call == nil { callMinimized = false }
+            if call?.roomId != oldValue?.roomId {
+                stopVoice()
+                if call != nil { startVoice() }
+            }
+        }
     }
     /// The call UI is shown fullscreen unless minimized to the floating pill.
     @Published var callMinimized = false
@@ -37,6 +47,11 @@ final class BlabberService: ObservableObject {
     private let client: BlabberClient
     /// Native voice backend while in a call; `nil` otherwise.
     private var voice: VoiceEngine?
+    /// True while a join is in flight, so a double tap can't start two calls.
+    private var joining = false
+    /// True while the Rust side is still leaving; stale "in call" events are ignored.
+    private var leaving = false
+    private var terminateObserver: NSObjectProtocol?
     private let work = DispatchQueue(label: "com.blabber.ffi", qos: .userInitiated)
     /// While non-nil, incoming events are queued until the initial snapshot is applied.
     private var eventQueue: [AppEventFfi]? = nil
@@ -50,6 +65,14 @@ final class BlabberService: ObservableObject {
 
         client = try BlabberClient(dataDir: support.path)
         client.setEventListener(listener: EventBridge(service: self))
+
+        // Best effort: publish our call departure when the app is killed, so
+        // peers don't keep showing us in the channel.
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [client] _ in
+            try? client.leaveCallRoom()
+        }
     }
 
     // Run a blocking client call on the background queue.
@@ -130,7 +153,6 @@ final class BlabberService: ObservableObject {
     }
 
     private func resetState() {
-        stopVoice()
         spaces = []; roomsBySpace = [:]; channelsBySpace = [:]; membersBySpace = [:]
         messagesByRoom = [:]; unreadRoomIds = []; participantsByRoom = [:]
         call = nil; online = false; eventQueue = nil; displayName = ""
@@ -152,6 +174,11 @@ final class BlabberService: ObservableObject {
     // MARK: - Event dispatch (mirrors app.ts dispatch)
 
     fileprivate func handle(_ event: AppEventFfi) {
+        // Sounds are played as they come, not held back with the state events.
+        if case .soundEffect(let name) = event {
+            if let effect = SoundPlayer.Effect(rawValue: name) { SoundPlayer.shared.play(effect) }
+            return
+        }
         if eventQueue != nil { eventQueue?.append(event); return }
         dispatch(event)
     }
@@ -164,9 +191,8 @@ final class BlabberService: ObservableObject {
                 list.append(message)
                 list.sort { $0.sentAt < $1.sentAt }
                 messagesByRoom[roomId] = list
-                // Play receive sound for messages from others.
-                let mine = member(spaceId: spaceId, authorId: message.author)?.isMe ?? false
-                if !mine { SoundPlayer.shared.play(.messageReceive) }
+                // The receive sound comes from core (`.soundEffect`), once per
+                // batch, not once per message (history replays many at once).
             }
         case .roomUnreadChanged(_, let roomId, let unread):
             if unread { unreadRoomIds.insert(roomId) } else { unreadRoomIds.remove(roomId) }
@@ -192,7 +218,11 @@ final class BlabberService: ObservableObject {
             replaceOrAddSpace(SpaceInfoFfi(id: spaceId, name: spaceName))
         case .spaceRemoved(let spaceId):
             removeSpace(spaceId)
+        case .soundEffect:
+            break // handled in `handle`
         case .callStateChanged(let newCall):
+            // An event queued before a hang-up must not bring the call back.
+            if leaving && newCall != nil { break }
             call = newCall
         }
     }
@@ -264,7 +294,6 @@ final class BlabberService: ObservableObject {
     func sendMessage(spaceId: String, roomId: String, content: String) async {
         do {
             try await run { [client] in try client.sendMessage(spaceId: spaceId, roomId: roomId, content: content) }
-            SoundPlayer.shared.play(.messageSend)
         }
         catch { errorMessage = error.blabberMessage }
     }
@@ -292,32 +321,41 @@ final class BlabberService: ObservableObject {
     /// Joins a call room: connects the iroh mesh (signaling + peer audio) and
     /// starts the native AVAudioEngine capture/playback.
     func joinChannel(spaceId: String, roomId: String) async {
+        if call?.roomId == roomId { callMinimized = false; return }
+        guard !joining else { return }
+        joining = true
+        defer { joining = false }
         do {
+            // Setting `call` starts the audio engine (see its didSet); core
+            // cues the join sound.
             let state = try await run { [client] in try client.joinCallRoom(spaceId: spaceId, roomId: roomId) }
             call = state
             callMinimized = false
-            startVoice()
-            SoundPlayer.shared.play(.callJoin)
         } catch { errorMessage = error.blabberMessage }
     }
 
     func leaveChannel() async {
-        stopVoice()
+        guard call != nil else { return }
+        // Update the UI and stop audio immediately; the Rust side (closing peer
+        // connections, publishing the departure) may wait behind other work.
+        leaving = true
+        defer { leaving = false }
+        call = nil // stops the audio engine; core cues the leave sound
         try? await run { [client] in try client.leaveCallRoom() }
-        call = nil
-        SoundPlayer.shared.play(.callLeave)
     }
 
     func toggleMute() async {
         let newMuted = !(call?.muted ?? false)
         do {
+            // Core reports the real mute state (here and in its event) and
+            // cues the mute/unmute sound.
             let state = try await run { [client] in try client.setMuted(muted: newMuted) }
             call = state
-            SoundPlayer.shared.play(newMuted ? .mute : .unmute)
         } catch { errorMessage = error.blabberMessage }
     }
 
     private func startVoice() {
+        stopVoice() // never two engines at once
         // UI-test screenshots only: no audio engine (and no mic prompt) on the simulator.
         if ["call", "pill"].contains(ProcessInfo.processInfo.environment["BLABBER_UITEST_SCREEN"]) { return }
         let engine = VoiceEngine(client: client)
@@ -388,8 +426,11 @@ private final class EventBridge: EventListener, @unchecked Sendable {
     init(service: BlabberService) { self.service = service }
 
     func onEvent(event: AppEventFfi) {
-        let service = self.service
-        Task { @MainActor in service?.handle(event) }
+        // The main queue keeps events in order (separate Tasks need not run in
+        // order, and a late call-state event must not overwrite a newer one).
+        DispatchQueue.main.async { [weak service] in
+            MainActor.assumeIsolated { service?.handle(event) }
+        }
     }
 }
 

@@ -12,23 +12,6 @@ struct CallFullscreenView: View {
         ZStack {
             Theme.background.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    PxButton(fill: false, action: { service.callMinimized = true }) {
-                        HStack(spacing: 3) {
-                            PxIcon("minimize-2", scale: 2.0 / 3.0)
-                            Text("Minimize").font(Theme.font(16))
-                        }
-                        .padding(.leading, 5)
-                        .padding(.trailing, 9)
-                    }
-                }
-                .padding(.trailing, 16)
-                .padding(.top, 5)
-                Spacer()
-            }
-
             // Participants, centered on the screen.
             ScrollView {
                 VStack(spacing: 24) {
@@ -72,6 +55,25 @@ struct CallFullscreenView: View {
                     }
                 }
                 .padding(.bottom, 14)
+            }
+
+            // Top bar last, so it sits above the participants scroll view
+            // (which covers the whole screen and would swallow its taps).
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    PxButton(fill: false, action: { service.callMinimized = true }) {
+                        HStack(spacing: 3) {
+                            PxIcon("minimize-2", scale: 2.0 / 3.0)
+                            Text("Minimize").font(Theme.font(16))
+                        }
+                        .padding(.leading, 5)
+                        .padding(.trailing, 9)
+                    }
+                }
+                .padding(.trailing, 16)
+                .padding(.top, 5)
+                Spacer()
             }
         }
         .transition(.opacity)

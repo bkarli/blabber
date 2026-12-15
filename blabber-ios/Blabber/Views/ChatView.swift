@@ -19,6 +19,8 @@ struct ChatView: View {
     @State private var showFileImporter = false
     @State private var showMembers = false
     @State private var lightbox: UIImage?
+    /// Bumped to make the message list jump to the newest message.
+    @State private var scrollToBottom = 0
 
     private var messages: [MessageViewFfi] { service.messages(roomId) }
 
@@ -27,14 +29,17 @@ struct ChatView: View {
             VStack(spacing: 0) {
                 header
                 PxLine()
-                MessageList(spaceId: spaceId, roomId: roomId, messages: messages, openImage: openImage)
+                MessageList(spaceId: spaceId, roomId: roomId, messages: messages,
+                            scrollToBottom: scrollToBottom, openImage: openImage)
                     .background(Theme.chat)
                 PxLine()
                 inputBar
             }
             .pxFrame("segment")
             .padding(.horizontal, 6)
-            .padding(.bottom, 20)
+            // Stay inside the bottom safe area: closer to the edge, the
+            // iPhone's rounded display corners cut off the panel corners.
+            .padding(.bottom, 6)
 
             PxDrawer(isPresented: $showMembers) {
                 let count = service.members(spaceId).filter { !$0.isRelay }.count
@@ -60,7 +65,6 @@ struct ChatView: View {
             }
         }
         .background(Theme.chat.ignoresSafeArea())
-        .ignoresSafeArea(.container, edges: .bottom)
         .toolbar(.hidden, for: .navigationBar)
         .task {
             await service.setActiveRoom(spaceId: spaceId, roomId: roomId)
@@ -108,7 +112,8 @@ struct ChatView: View {
             PxIconButton(icon: "paperclip") { showFileImporter = true }
                 .frame(width: 44, height: 44)
                 .disabled(sending)
-            PxTextField(placeholder: "", text: $draft, submitLabel: .send, onSubmit: send)
+            PxTextField(placeholder: "", text: $draft, submitLabel: .send, onSubmit: send,
+                        onFocusChange: { if $0 { scrollToBottom += 1 } })
                 .padding(.leading, 3)
                 .padding(.trailing, 6)
             Button(action: send) {
@@ -176,6 +181,7 @@ private struct MessageList: View {
     let spaceId: String
     let roomId: String
     let messages: [MessageViewFfi]
+    let scrollToBottom: Int
     let openImage: (String) -> Void
 
     private var groups: [MessageGroup] {
@@ -213,6 +219,15 @@ private struct MessageList: View {
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: messages.count) { _, _ in
                 withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onChange(of: scrollToBottom) { _, _ in
+                // Once immediately, and again after the keyboard has finished
+                // sliding in and shrunk the list.
+                withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                Task {
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
             }
             .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
         }

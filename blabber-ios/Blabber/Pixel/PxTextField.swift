@@ -9,6 +9,7 @@ struct PxTextField: View {
     var multiline: Bool = false
     var submitLabel: SubmitLabel = .done
     var onSubmit: () -> Void = {}
+    var onFocusChange: (Bool) -> Void = { _ in }
 
     @FocusState private var focused: Bool
 
@@ -36,6 +37,7 @@ struct PxTextField: View {
         .pxFrame(multiline ? "textarea" : "text", state: focused ? .focused : .normal)
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
+        .onChange(of: focused) { _, isFocused in onFocusChange(isFocused) }
     }
 }
 

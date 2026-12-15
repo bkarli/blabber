@@ -1,3 +1,6 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
 use anyhow::Result;
 
 /// One entry in the device list returned to the UI.
@@ -21,12 +24,26 @@ pub(crate) type CaptureListener = Box<dyn FnMut(&[f32]) + Send + 'static>;
 /// onto or remove on drop.
 pub struct VoiceHandle;
 
+/// Receives the name of every sound effect core cues (e.g. "call-join"), so a
+/// native app can play it with its own audio stack.
+pub type SoundEffectHook = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// Audio-free stand-in: never opens a device, always succeeds as a no-op.
-pub struct SoundHandler;
+/// It still keeps the call's mute flag, so `CallState` reports it truthfully,
+/// and forwards sound effects to an optional hook (the iOS app plays them).
+pub struct SoundHandler {
+    muted: AtomicBool,
+    effect_hook: Mutex<Option<SoundEffectHook>>,
+}
 
 impl SoundHandler {
     pub fn new() -> Self {
-        Self
+        Self { muted: AtomicBool::new(false), effect_hook: Mutex::new(None) }
+    }
+
+    /// Sets (or clears) the hook that receives cued sound effect names.
+    pub fn set_effect_hook(&self, hook: Option<SoundEffectHook>) {
+        *self.effect_hook.lock().unwrap() = hook;
     }
 
     pub fn list_input_devices(&self) -> Result<Vec<AudioDeviceInfo>> {
@@ -53,10 +70,12 @@ impl SoundHandler {
         Ok(())
     }
 
-    pub fn set_muted(&self, _muted: bool) {}
+    pub fn set_muted(&self, muted: bool) {
+        self.muted.store(muted, Ordering::Relaxed);
+    }
 
     pub fn is_muted(&self) -> bool {
-        false
+        self.muted.load(Ordering::Relaxed)
     }
 
     pub(crate) fn start_capture(&self, _listener: CaptureListener) -> Result<u64> {
@@ -69,7 +88,11 @@ impl SoundHandler {
         Ok(VoiceHandle)
     }
 
-    pub fn play_sound_effect(&self, _name: &str, _load_bytes: impl FnOnce() -> Result<Vec<u8>>) -> Result<()> {
+    pub fn play_sound_effect(&self, name: &str, _load_bytes: impl FnOnce() -> Result<Vec<u8>>) -> Result<()> {
+        let hook = self.effect_hook.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook(name);
+        }
         Ok(())
     }
 }

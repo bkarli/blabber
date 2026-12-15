@@ -5,11 +5,20 @@ import AVFoundation
 /// cpal-free voice bridge in blabber-core (`pushVoiceFrames` / `renderVoiceFrames`).
 /// Audio crosses the FFI as mono 32-bit float at the 48 kHz wire rate; the Rust
 /// side owns the Opus codec, jitter buffers and the iroh mesh transport.
+///
+/// Used from the main thread only. Survives audio interruptions (a phone call,
+/// Siri) and route/configuration changes (AirPods connecting) by rebuilding the
+/// engine graph, and restores the app's normal `.ambient` session on `stop()`.
 final class VoiceEngine {
     private let client: BlabberClient
     private let engine = AVAudioEngine()
     private var sourceNode: AVAudioSourceNode?
-    private var started = false
+    private var running = false
+    /// Whether this engine put the session into voice-chat mode (to undo on stop).
+    private var sessionConfigured = false
+    /// Set by `stop()`; a start still waiting for mic permission then does nothing.
+    private var cancelled = false
+    private var observers: [NSObjectProtocol] = []
 
     /// The codec/mesh wire format: mono f32, 48 kHz.
     private let wireFormat = AVAudioFormat(
@@ -22,18 +31,42 @@ final class VoiceEngine {
     func start(completion: @escaping (Bool) -> Void) {
         AVAudioApplication.requestRecordPermission { [weak self] granted in
             DispatchQueue.main.async {
-                guard let self else { completion(false); return }
+                guard let self, !self.cancelled else { completion(false); return }
                 guard granted else {
                     print("[voice] microphone permission denied")
                     completion(false); return
                 }
-                do { try self.configureAndRun(); completion(true) }
-                catch { print("[voice] start failed: \(error)"); completion(false) }
+                do {
+                    try self.configureSession()
+                    try self.buildAndRun()
+                    self.observe()
+                    completion(true)
+                } catch {
+                    print("[voice] start failed: \(error)")
+                    self.teardownGraph()
+                    completion(false)
+                }
             }
         }
     }
 
-    private func configureAndRun() throws {
+    func stop() {
+        cancelled = true
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        teardownGraph()
+        guard sessionConfigured else { return }
+        sessionConfigured = false
+        let session = AVAudioSession.sharedInstance()
+        try? session.setActive(false, options: [.notifyOthersOnDeactivation])
+        // Back to the category SoundPlayer uses outside calls; otherwise
+        // .playAndRecord/.voiceChat stays in force for the UI sounds.
+        try? session.setCategory(.ambient, options: [.mixWithOthers])
+    }
+
+    // MARK: - Session and graph
+
+    private func configureSession() throws {
         let session = AVAudioSession.sharedInstance()
         // `.allowBluetooth` was renamed `.allowBluetoothHFP` in the iOS 26 SDK
         // (Xcode 26 / Swift 6.2); keep building on older Xcode too.
@@ -44,8 +77,13 @@ final class VoiceEngine {
         #endif
         try session.setCategory(.playAndRecord, mode: .voiceChat,
                                 options: [bluetooth, .defaultToSpeaker])
+        sessionConfigured = true
         try session.setActive(true)
+    }
 
+    /// Wires mic → Rust and Rust → speaker for the current hardware format,
+    /// then starts the engine. Safe to call again after `teardownGraph()`.
+    private func buildAndRun() throws {
         let input = engine.inputNode
         // Hardware echo cancellation / noise suppression / auto gain, if available.
         try? input.setVoiceProcessingEnabled(true)
@@ -68,14 +106,18 @@ final class VoiceEngine {
 
         // --- Capture: convert mic input to the wire format and push to Rust ---
         let inFormat = input.inputFormat(forBus: 0)
-        guard let converter = AVAudioConverter(from: inFormat, to: wireFormat) else {
+        guard inFormat.sampleRate > 0, inFormat.channelCount > 0,
+              let converter = AVAudioConverter(from: inFormat, to: wireFormat) else {
             throw NSError(domain: "voice", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "no converter \(inFormat) -> \(wireFormat)"])
         }
         let ratio = wireFormat.sampleRate / inFormat.sampleRate
+        // Capture only what the tap needs: capturing `self` here would keep this
+        // engine (and the mic) alive after it was replaced.
+        let outFormat = wireFormat
         input.installTap(onBus: 0, bufferSize: 960, format: inFormat) { [client] buffer, _ in
             let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 16
-            guard let out = AVAudioPCMBuffer(pcmFormat: self.wireFormat, frameCapacity: capacity) else { return }
+            guard let out = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: capacity) else { return }
             var consumed = false
             var err: NSError?
             converter.convert(to: out, error: &err) { _, status in
@@ -91,15 +133,58 @@ final class VoiceEngine {
 
         engine.prepare()
         try engine.start()
-        started = true
+        running = true
     }
 
-    func stop() {
-        guard started else { return }
+    private func teardownGraph() {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         if let s = sourceNode { engine.detach(s); sourceNode = nil }
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
-        started = false
+        running = false
+    }
+
+    /// Rebuilds the graph for the current hardware (new route, new formats).
+    private func restart(reactivateSession: Bool) {
+        guard !cancelled else { return }
+        teardownGraph()
+        do {
+            if reactivateSession { try configureSession() }
+            try buildAndRun()
+        } catch {
+            print("[voice] restart failed: \(error)")
+        }
+    }
+
+    // MARK: - Interruptions and configuration changes
+
+    private func observe() {
+        let center = NotificationCenter.default
+        let session = AVAudioSession.sharedInstance()
+
+        // A phone call / Siri / alarm stops the engine; start again when it ends.
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification,
+                                            object: session, queue: .main) { [weak self] note in
+            guard let self,
+                  let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            switch type {
+            case .began: self.teardownGraph()
+            case .ended: self.restart(reactivateSession: true)
+            @unknown default: break
+            }
+        })
+
+        // Route or format changes (AirPods, a wired headset, Bluetooth HFP)
+        // stop the engine and invalidate the tap's input format.
+        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange,
+                                            object: engine, queue: .main) { [weak self] _ in
+            self?.restart(reactivateSession: false)
+        })
+
+        // The media server crashed: every audio object must be set up again.
+        observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification,
+                                            object: session, queue: .main) { [weak self] _ in
+            self?.restart(reactivateSession: true)
+        })
     }
 }

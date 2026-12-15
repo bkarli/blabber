@@ -482,19 +482,26 @@ impl Drop for MeshActiveCall {
 pub struct IosActiveCall {
     channel: MeshVoiceChannel,
     encoder: StdMutex<VoiceEncoder>,
-    muted: std::sync::atomic::AtomicBool,
+    /// The node's sound handler; its mute flag is the single source of truth
+    /// (the same one `Node::set_muted` writes and `CallState` reports).
+    sound: Arc<SoundHandler>,
 }
 
 #[cfg(feature = "ios-voice")]
 impl IosActiveCall {
     /// Wraps a joined call's channel. Fails only if the Opus encoder cannot be
     /// created.
-    pub fn start(channel: MeshVoiceChannel) -> Result<Self> {
+    pub fn start(channel: MeshVoiceChannel, sound: Arc<SoundHandler>) -> Result<Self> {
         Ok(Self {
             channel,
             encoder: StdMutex::new(VoiceEncoder::new()?),
-            muted: std::sync::atomic::AtomicBool::new(false),
+            sound,
         })
+    }
+
+    /// The call room this call belongs to.
+    pub fn room_id(&self) -> Uuid {
+        self.channel.room_id
     }
 
     /// Feeds captured microphone samples (mono f32, 48 kHz). Encodes each
@@ -502,7 +509,7 @@ impl IosActiveCall {
     /// frame is buffered inside the encoder for the next call. A no-op while
     /// muted, so no audio leaves the device.
     pub fn push_capture(&self, samples: &[f32]) {
-        if self.muted.load(std::sync::atomic::Ordering::Relaxed) {
+        if self.sound.is_muted() {
             return;
         }
         let Ok(mut encoder) = self.encoder.lock() else { return };
@@ -512,27 +519,17 @@ impl IosActiveCall {
     }
 
     /// Fills `out` (mono f32, 48 kHz) with every peer's audio mixed together.
-    /// Real-time safe: it zeroes `out` and then mixes without ever blocking — if
-    /// a receive task momentarily holds the peer buffers it yields silence for
-    /// that tick rather than stalling the audio render thread.
+    /// Takes the peer-buffer lock like desktop's `CallVoiceSource`: receive
+    /// tasks only hold it for a quick push, and skipping the tick instead (as
+    /// `try_lock` did) dropped whole buffers of audio and crackled.
     pub fn render_playback(&self, out: &mut [f32]) {
         for s in out.iter_mut() {
             *s = 0.0;
         }
-        if let Ok(mut buffers) = self.channel.peer_buffers.try_lock() {
-            for buf in buffers.values_mut() {
-                buf.mix_into(out);
-            }
+        let mut buffers = self.channel.peer_buffers.lock().unwrap();
+        for buf in buffers.values_mut() {
+            buf.mix_into(out);
         }
-    }
-
-    /// When muted, `push_capture` stops emitting, so peers hear nothing.
-    pub fn set_muted(&self, muted: bool) {
-        self.muted.store(muted, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    pub fn is_muted(&self) -> bool {
-        self.muted.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Tears down every peer connection for this call.

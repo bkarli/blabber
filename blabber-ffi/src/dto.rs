@@ -225,6 +225,9 @@ pub enum AppEventFfi {
     SpaceAdded { space_id: String, space_name: String },
     SpaceRemoved { space_id: String },
     CallStateChanged { call: Option<CallStateFfi> },
+    /// Core cued a sound effect (e.g. "call-join"); the app plays it natively.
+    /// FFI-only: core has no audio output on iOS.
+    SoundEffect { name: String },
 }
 
 impl From<AppEvent> for AppEventFfi {

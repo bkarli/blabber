@@ -460,6 +460,17 @@ impl Node {
                 .await
                 .with_context(|| format!("failed to watch space {space_id}"))?;
 
+            // Nobody is in a call right after loading, so any membership still
+            // marked active is a leftover from a killed session. Clear it, or
+            // peers keep showing a ghost participant and every joiner dials it.
+            if let Some(author) = space.author() {
+                for room in space.call_rooms.lock().await.clone() {
+                    if let Err(e) = room.clear_stale_membership(author, &blobs).await {
+                        eprintln!("failed to clear stale call presence in room {}: {e:#}", room.id);
+                    }
+                }
+            }
+
             spaces.push(space);
         }
 
@@ -537,27 +548,40 @@ impl Node {
             .lock()
             .unwrap()
             .insert(room_id, mesh_channel.clone());
+        // Dial every peer at once, each with a timeout: dialing one after the
+        // other let a single unreachable peer (e.g. a ghost left by a killed
+        // app) stall the whole join, and with it the node lock.
+        let mut dials = tokio::task::JoinSet::new();
         for (peer_id_str, peer_addr) in peers {
             if peer_id_str == my_id {
                 continue;
             }
-            let connection = match endpoint.connect(peer_addr, crate::channel::CALL_ROOM_ALPN).await {
-                Ok(c) => c,
-                Err(e) => {
-                    eprintln!("failed to connect to {peer_id_str} for call room {room_id}: {e:#}");
-                    continue;
+            let endpoint = endpoint.clone();
+            dials.spawn(async move {
+                let dial = async {
+                    let connection = endpoint.connect(peer_addr, crate::channel::CALL_ROOM_ALPN).await?;
+                    let (mut send, mut recv) = connection.open_bi().await?;
+                    send.write_all(room_id.as_bytes()).await?;
+                    let _ = send.finish();
+                    let mut ack = [0u8; 1];
+                    recv.read_exact(&mut ack).await?;
+                    anyhow::ensure!(ack[0] == 1, "peer declined the call room");
+                    Ok(connection)
+                };
+                let result = match tokio::time::timeout(CALL_DIAL_TIMEOUT, dial).await {
+                    Ok(result) => result,
+                    Err(_) => Err(anyhow::anyhow!("timed out")),
+                };
+                (peer_id_str, result)
+            });
+        }
+        while let Some(joined) = dials.join_next().await {
+            let Ok((peer_id_str, result)) = joined else { continue };
+            match result {
+                Ok(connection) => {
+                    mesh_channel.add_peer(peer_id_str, connection);
                 }
-            };
-            let Ok((mut send, mut recv)) = connection.open_bi().await else {
-                continue;
-            };
-            if send.write_all(room_id.as_bytes()).await.is_err() {
-                continue;
-            }
-            let _ = send.finish();
-            let mut ack = [0u8; 1];
-            if recv.read_exact(&mut ack).await.is_ok() && ack[0] == 1 {
-                mesh_channel.add_peer(peer_id_str, connection);
+                Err(e) => eprintln!("failed to connect to {peer_id_str} for call room {room_id}: {e:#}"),
             }
         }
         let channel_for_inspection = mesh_channel.clone();
@@ -739,6 +763,8 @@ impl Node {
 }
 
 const PRESENCE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long joining a call waits for any one peer to answer.
+const CALL_DIAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 fn collect_message_room(event: AppEvent, touched: &mut HashSet<(Uuid, Uuid)>) {
     if let AppEvent::NewMessage { space_id, room_id, .. } = event {
