@@ -1,0 +1,704 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		00DFF48D543F9786E5244207 /* x.png in Resources */ = {isa = PBXBuildFile; fileRef = EEFDC7BE7D611FDC94855C1A /* x.png */; };
+		03834146F26B407C1F703000 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51B101FDF75AC17B4C6F5905 /* Components.swift */; };
+		045B504B2AE4D0BB7FA2A8A7 /* BlabberApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BEC9B78D9EB13818EA91204 /* BlabberApp.swift */; };
+		08D8BD8CDCB6A73C22530E08 /* minimize-2.png in Resources */ = {isa = PBXBuildFile; fileRef = A0D7B2F54AF5DB1893BCF154 /* minimize-2.png */; };
+		0CD1BD3F5679D36DE50C025E /* normal_divider_h.png in Resources */ = {isa = PBXBuildFile; fileRef = 933FF6234FA4ED41A0DBE4DC /* normal_divider_h.png */; };
+		12BBE749E6425DA3D19DCEE1 /* button_disabled.png in Resources */ = {isa = PBXBuildFile; fileRef = 610DC172D2F332D8BDA19AB3 /* button_disabled.png */; };
+		176EA13EBE3DCD85FEFF4FD7 /* bubble_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = 8406A83A45B98A3450682A04 /* bubble_normal.png */; };
+		1B72D80A6D2A58BDF4662058 /* message-send.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = D606AFFE237FDFDDB3997183 /* message-send.mp3 */; };
+		1E2BC9CE4A16EBC0ED684DDB /* square.png in Resources */ = {isa = PBXBuildFile; fileRef = 913E147088AE17F5B80CA2FE /* square.png */; };
+		20D5667605F32BD7A5601A88 /* normal_divider_v.png in Resources */ = {isa = PBXBuildFile; fileRef = 4300933D0E4773D3E3EF265C /* normal_divider_v.png */; };
+		230B95BBE0A17661848DFB62 /* check.png in Resources */ = {isa = PBXBuildFile; fileRef = 502D0DB3D16D57D4F0D95520 /* check.png */; };
+		2AB38073D584C1BC6575B7EE /* mute.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 7712921D94183B802CD65C8C /* mute.mp3 */; };
+		31B1DB64E2EFE91D342BF17A /* text_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = EC415264E7AB143DC03BD3BD /* text_normal.png */; };
+		33A01F4C619C93930BB9A842 /* plus.png in Resources */ = {isa = PBXBuildFile; fileRef = 3FFD95AB88D509F64BCEE585 /* plus.png */; };
+		35C886679E882C942B37725B /* MainShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F8087AF03BAC7E30DD94AB6 /* MainShellView.swift */; };
+		39962D3FD2F44A98DD35F980 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0CBC6DD76A26E32BB737F08 /* Theme.swift */; };
+		3BA6A8584F46C634B339A3E1 /* copy.png in Resources */ = {isa = PBXBuildFile; fileRef = F4B101082BAF7998FC32093A /* copy.png */; };
+		3BF4E7CF83B182ACA163C49B /* settings.png in Resources */ = {isa = PBXBuildFile; fileRef = 2A14D9FC4BD093784597CF82 /* settings.png */; };
+		3E1483676ED1737947697D92 /* Network.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 09FF040FE08755F0DFD73346 /* Network.framework */; };
+		3F68F55B53621CF9CF9E3416 /* paperclip.png in Resources */ = {isa = PBXBuildFile; fileRef = 941EFC896C0006F9DB802340 /* paperclip.png */; };
+		3F8E8F1088089D76F8E94F9B /* hash.png in Resources */ = {isa = PBXBuildFile; fileRef = 54FD51C08C8A2EA273AA6AD0 /* hash.png */; };
+		3F8F6B8CB40138747110A51C /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0FCCA1830FB2A38419DECF74 /* SystemConfiguration.framework */; };
+		4314D290053B97098306C2C3 /* PxIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA6641C5E607BD3CC460FD1C /* PxIcon.swift */; };
+		4B1004A84A5DAB4CDF0F76EE /* chatsegment_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = 60E0A49849F340228AFD7064 /* chatsegment_normal.png */; };
+		4E002D50A7C041DB36329074 /* PixelFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ADF12733C879864EE2C985B /* PixelFrame.swift */; };
+		4F514C58E5F29D3ADD0F992F /* message-square.png in Resources */ = {isa = PBXBuildFile; fileRef = 4520847925625FAAE6336D50 /* message-square.png */; };
+		534ADD831E188464BB2A1609 /* chevron-up.png in Resources */ = {isa = PBXBuildFile; fileRef = 245411EC322782DBA64BE9B4 /* chevron-up.png */; };
+		54E32E5C19630B1B5BAAE621 /* unmute.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = D0393A94BEE05538DAA2814E /* unmute.mp3 */; };
+		5BEA6FC93BA0BAC07160F289 /* log-out.png in Resources */ = {isa = PBXBuildFile; fileRef = 9D0460D620BFDE7B6561B3AF /* log-out.png */; };
+		6AE75AC81277B2EEAC09186F /* server.png in Resources */ = {isa = PBXBuildFile; fileRef = 9EA6E29494F09FE0B04A8EB0 /* server.png */; };
+		6B283172EA1C65615D649FD7 /* segment_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = 3DCC46CE84D8CC3CAE2191F1 /* segment_normal.png */; };
+		6EE17AD3696E109E84403D5B /* share-2.png in Resources */ = {isa = PBXBuildFile; fileRef = 64D180862036A19CFBE08DD5 /* share-2.png */; };
+		6FD1A4262763EDF8DC446059 /* call-join.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = B8FF7CD0AFF3108C7DF2A0E3 /* call-join.mp3 */; };
+		72814DF53424BEA1F73755FD /* volume-2.png in Resources */ = {isa = PBXBuildFile; fileRef = 81D6E7F479E6985C57E66ED0 /* volume-2.png */; };
+		7670E0EE3B02FE74738D69DA /* panel_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = 2B05DE06F72B1F3D1D657D49 /* panel_normal.png */; };
+		7738709791C2A116A15C2A10 /* image.png in Resources */ = {isa = PBXBuildFile; fileRef = D7308DE3720BC705B3291964 /* image.png */; };
+		7C8BF799D27E8E07EF06DE5E /* file.png in Resources */ = {isa = PBXBuildFile; fileRef = FB599CF2BFF19CF1A889EF8A /* file.png */; };
+		88419691AD54E389CBB5308A /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84C9370BF7C7DA1328FBBFB4 /* RootView.swift */; };
+		88619870613120C638DE2700 /* mic-off.png in Resources */ = {isa = PBXBuildFile; fileRef = 6774FAB1B7BBB0E5273E5478 /* mic-off.png */; };
+		8B01C051D0E9891B51AC1E1B /* text_focused.png in Resources */ = {isa = PBXBuildFile; fileRef = CDC7A1A007E6EA4C1A2E72EF /* text_focused.png */; };
+		8F87B021C6A809F2AA7EB58D /* CallViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F92E2EFA8AB066844A7E3B53 /* CallViews.swift */; };
+		903953CB419DD483CD749B6B /* ownbubble_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = D541E1F5E864AF47EBFDCDE9 /* ownbubble_normal.png */; };
+		92CBAE8DFD346847EAA366FB /* logo.png in Resources */ = {isa = PBXBuildFile; fileRef = 94F08EAE7DD91FB54D0DE65C /* logo.png */; };
+		94796996A7CD93D96EED2C77 /* phone-off.png in Resources */ = {isa = PBXBuildFile; fileRef = 85F5CDBFC4A4D822EC0731CD /* phone-off.png */; };
+		993686849ADA4E0653C2A518 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29F16C75AD21DA5D037189BD /* ChatView.swift */; };
+		9C7BE6ABB8BE0A50AFEE0005 /* message-receive.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 3C7BAF5EA9DFDD9DD2DC6768 /* message-receive.mp3 */; };
+		9D31FAE71F66AB300BC3E106 /* button_pressed.png in Resources */ = {isa = PBXBuildFile; fileRef = C140C1937585ED6327E7E76E /* button_pressed.png */; };
+		9EEDF7EC072EF721099764AB /* VoiceEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = E77F02D444625DEE32F5DBD5 /* VoiceEngine.swift */; };
+		A8670865D8A7D9A1D2C16102 /* sendbutton_pressed.png in Resources */ = {isa = PBXBuildFile; fileRef = 3D562EE16FFD17DDBD64C79F /* sendbutton_pressed.png */; };
+		AAD5F486EB13E9A805D5579B /* button_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = 1BDF833CF9CC3FFEBBA1D6D8 /* button_normal.png */; };
+		AEB812DCC8A2F93E4982F42C /* PxButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120453A8CDD86767A2F30FC8 /* PxButton.swift */; };
+		B5482D85BFE4C3248F96A17F /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B4979F42139AA2E528C878AF /* Security.framework */; };
+		B6546E0F4132A8832D520AF9 /* grip-vertical.png in Resources */ = {isa = PBXBuildFile; fileRef = 68F90BFE1CEDC969BE4A96AA /* grip-vertical.png */; };
+		B8EFA5851D4AB7539BEE576B /* ghostbutton_hovered.png in Resources */ = {isa = PBXBuildFile; fileRef = 35043BCE03302D168BAC39AE /* ghostbutton_hovered.png */; };
+		BBF7D742B7B7B4008AEF28D3 /* selectlist_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = 0C89E694907A6855E8965CC6 /* selectlist_normal.png */; };
+		BC45D4BB1898C2F3866443E7 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80D6156E6B54386991C41C8C /* HomeView.swift */; };
+		C64DF5CB663FC033A36429D8 /* blabber_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FABA199F89BDF3FC4D6B7A2 /* blabber_ffi.swift */; };
+		C78B02875BB4826DBD640C53 /* SoundPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DE9348994794F548DE90892 /* SoundPlayer.swift */; };
+		CCBAEBFD45DEC8ED739CBC3B /* send.png in Resources */ = {isa = PBXBuildFile; fileRef = 1F30F7C48785C3538F5CCEA9 /* send.png */; };
+		CCDA2CD228FE13B7D8ABA51C /* mic.png in Resources */ = {isa = PBXBuildFile; fileRef = 1B99AAB6B91A761659F1C3C1 /* mic.png */; };
+		CD640918B490D1389900569F /* call-leave.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 746E9E002D379CCCC91BA4FA /* call-leave.mp3 */; };
+		CE1F902ADFC74ADFD24D2D75 /* click.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = CC17C8AB0E2A557AFA697781 /* click.mp3 */; };
+		CF76926D2CE13B00B9F9D6A2 /* select_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = C570418341ADBB151C3580BD /* select_normal.png */; };
+		D29537CBA4E4BF266B94D7B5 /* circle-play.png in Resources */ = {isa = PBXBuildFile; fileRef = A889A5297DE8FF0D47B27B8A /* circle-play.png */; };
+		D4F49258541CACE89DB2C00B /* sendbutton_hovered.png in Resources */ = {isa = PBXBuildFile; fileRef = 5E293B1F7773613F9D4A49A8 /* sendbutton_hovered.png */; };
+		D5E3D64267629A269C26FDB6 /* sendbutton_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = 43EE835A281FF3BECAFA61AF /* sendbutton_normal.png */; };
+		D836461098161D7833C76E69 /* chevron-down.png in Resources */ = {isa = PBXBuildFile; fileRef = 3C12E801B249636C55F57070 /* chevron-down.png */; };
+		DC144DB3606C960F1EDE8D79 /* maximize-2.png in Resources */ = {isa = PBXBuildFile; fileRef = 19D876628FB68FB33D80AEEA /* maximize-2.png */; };
+		DCA6A41BEA5112A07FE9D2C6 /* trash-2.png in Resources */ = {isa = PBXBuildFile; fileRef = DFE0464FF9BE70CD4486981E /* trash-2.png */; };
+		E185376CF6BD01AB3BFD531E /* BlabberService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50D56916B91D6E9F687F0580 /* BlabberService.swift */; };
+		E2CC6C68146F84FFBCC44DC2 /* ghostbutton_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = 8CCA5CDF961DA8208D621E29 /* ghostbutton_normal.png */; };
+		E3894B08AC4BA922A221D650 /* button_hovered.png in Resources */ = {isa = PBXBuildFile; fileRef = 4EB931DEE2461CF03EC6A2BD /* button_hovered.png */; };
+		E678EB9C8F7C4B8FC39D14F9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FBAFACABC96D406F107FF69C /* Assets.xcassets */; };
+		ECCB8DF590F927660E787C86 /* BlabberFFI.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 23C565374BBDEAFC17A8DDBD /* BlabberFFI.xcframework */; };
+		EF3EED56FBAC17FB5C6FE6C5 /* SettingsDrawer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D64162731497F664BE28A45A /* SettingsDrawer.swift */; };
+		EFF77F1ED8174B1D90B31750 /* PxTextField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4277A6D097E52A7D4534F421 /* PxTextField.swift */; };
+		F5EED2A06ACF3A835F45F38C /* minus.png in Resources */ = {isa = PBXBuildFile; fileRef = 4D6D271142520A56E7B87C74 /* minus.png */; };
+		F8128E6FC77BD8EDD2BAC573 /* users.png in Resources */ = {isa = PBXBuildFile; fileRef = CEB8B6946D0556554A0B182A /* users.png */; };
+		FCAA481CB02FE956C8D32B81 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CCA04C6574A3888A7FEC91E /* LoginView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		09FF040FE08755F0DFD73346 /* Network.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Network.framework; path = System/Library/Frameworks/Network.framework; sourceTree = SDKROOT; };
+		0C89E694907A6855E8965CC6 /* selectlist_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = selectlist_normal.png; sourceTree = "<group>"; };
+		0FCCA1830FB2A38419DECF74 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
+		120453A8CDD86767A2F30FC8 /* PxButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PxButton.swift; sourceTree = "<group>"; };
+		19D876628FB68FB33D80AEEA /* maximize-2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "maximize-2.png"; sourceTree = "<group>"; };
+		1B99AAB6B91A761659F1C3C1 /* mic.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mic.png; sourceTree = "<group>"; };
+		1BDF833CF9CC3FFEBBA1D6D8 /* button_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = button_normal.png; sourceTree = "<group>"; };
+		1BEC9B78D9EB13818EA91204 /* BlabberApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlabberApp.swift; sourceTree = "<group>"; };
+		1DE9348994794F548DE90892 /* SoundPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundPlayer.swift; sourceTree = "<group>"; };
+		1F30F7C48785C3538F5CCEA9 /* send.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = send.png; sourceTree = "<group>"; };
+		23C565374BBDEAFC17A8DDBD /* BlabberFFI.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = BlabberFFI.xcframework; path = Generated/BlabberFFI.xcframework; sourceTree = "<group>"; };
+		245411EC322782DBA64BE9B4 /* chevron-up.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "chevron-up.png"; sourceTree = "<group>"; };
+		29F16C75AD21DA5D037189BD /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
+		2A14D9FC4BD093784597CF82 /* settings.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = settings.png; sourceTree = "<group>"; };
+		2B05DE06F72B1F3D1D657D49 /* panel_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = panel_normal.png; sourceTree = "<group>"; };
+		35043BCE03302D168BAC39AE /* ghostbutton_hovered.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ghostbutton_hovered.png; sourceTree = "<group>"; };
+		3C12E801B249636C55F57070 /* chevron-down.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "chevron-down.png"; sourceTree = "<group>"; };
+		3C7BAF5EA9DFDD9DD2DC6768 /* message-receive.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "message-receive.mp3"; sourceTree = "<group>"; };
+		3D562EE16FFD17DDBD64C79F /* sendbutton_pressed.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = sendbutton_pressed.png; sourceTree = "<group>"; };
+		3DCC46CE84D8CC3CAE2191F1 /* segment_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = segment_normal.png; sourceTree = "<group>"; };
+		3FFD95AB88D509F64BCEE585 /* plus.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = plus.png; sourceTree = "<group>"; };
+		4277A6D097E52A7D4534F421 /* PxTextField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PxTextField.swift; sourceTree = "<group>"; };
+		4300933D0E4773D3E3EF265C /* normal_divider_v.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = normal_divider_v.png; sourceTree = "<group>"; };
+		43EE835A281FF3BECAFA61AF /* sendbutton_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = sendbutton_normal.png; sourceTree = "<group>"; };
+		4520847925625FAAE6336D50 /* message-square.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "message-square.png"; sourceTree = "<group>"; };
+		4D6D271142520A56E7B87C74 /* minus.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = minus.png; sourceTree = "<group>"; };
+		4EB931DEE2461CF03EC6A2BD /* button_hovered.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = button_hovered.png; sourceTree = "<group>"; };
+		4FABA199F89BDF3FC4D6B7A2 /* blabber_ffi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = blabber_ffi.swift; sourceTree = "<group>"; };
+		502D0DB3D16D57D4F0D95520 /* check.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = check.png; sourceTree = "<group>"; };
+		50D56916B91D6E9F687F0580 /* BlabberService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlabberService.swift; sourceTree = "<group>"; };
+		51B101FDF75AC17B4C6F5905 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		54FD51C08C8A2EA273AA6AD0 /* hash.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = hash.png; sourceTree = "<group>"; };
+		5E293B1F7773613F9D4A49A8 /* sendbutton_hovered.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = sendbutton_hovered.png; sourceTree = "<group>"; };
+		60E0A49849F340228AFD7064 /* chatsegment_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = chatsegment_normal.png; sourceTree = "<group>"; };
+		610DC172D2F332D8BDA19AB3 /* button_disabled.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = button_disabled.png; sourceTree = "<group>"; };
+		64D180862036A19CFBE08DD5 /* share-2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "share-2.png"; sourceTree = "<group>"; };
+		6774FAB1B7BBB0E5273E5478 /* mic-off.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "mic-off.png"; sourceTree = "<group>"; };
+		68F90BFE1CEDC969BE4A96AA /* grip-vertical.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "grip-vertical.png"; sourceTree = "<group>"; };
+		6ADF12733C879864EE2C985B /* PixelFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixelFrame.swift; sourceTree = "<group>"; };
+		746E9E002D379CCCC91BA4FA /* call-leave.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "call-leave.mp3"; sourceTree = "<group>"; };
+		7712921D94183B802CD65C8C /* mute.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = mute.mp3; sourceTree = "<group>"; };
+		7F8087AF03BAC7E30DD94AB6 /* MainShellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainShellView.swift; sourceTree = "<group>"; };
+		80D6156E6B54386991C41C8C /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		81D6E7F479E6985C57E66ED0 /* volume-2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "volume-2.png"; sourceTree = "<group>"; };
+		8406A83A45B98A3450682A04 /* bubble_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = bubble_normal.png; sourceTree = "<group>"; };
+		84C9370BF7C7DA1328FBBFB4 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		85F5CDBFC4A4D822EC0731CD /* phone-off.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "phone-off.png"; sourceTree = "<group>"; };
+		8CCA5CDF961DA8208D621E29 /* ghostbutton_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ghostbutton_normal.png; sourceTree = "<group>"; };
+		913E147088AE17F5B80CA2FE /* square.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = square.png; sourceTree = "<group>"; };
+		933FF6234FA4ED41A0DBE4DC /* normal_divider_h.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = normal_divider_h.png; sourceTree = "<group>"; };
+		941EFC896C0006F9DB802340 /* paperclip.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = paperclip.png; sourceTree = "<group>"; };
+		94F08EAE7DD91FB54D0DE65C /* logo.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = logo.png; sourceTree = "<group>"; };
+		9CCA04C6574A3888A7FEC91E /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
+		9D0460D620BFDE7B6561B3AF /* log-out.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "log-out.png"; sourceTree = "<group>"; };
+		9EA6E29494F09FE0B04A8EB0 /* server.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = server.png; sourceTree = "<group>"; };
+		A0D7B2F54AF5DB1893BCF154 /* minimize-2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "minimize-2.png"; sourceTree = "<group>"; };
+		A889A5297DE8FF0D47B27B8A /* circle-play.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "circle-play.png"; sourceTree = "<group>"; };
+		B0CBC6DD76A26E32BB737F08 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		B4979F42139AA2E528C878AF /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		B8FF7CD0AFF3108C7DF2A0E3 /* call-join.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "call-join.mp3"; sourceTree = "<group>"; };
+		BA6641C5E607BD3CC460FD1C /* PxIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PxIcon.swift; sourceTree = "<group>"; };
+		BE4FF3C58571D1B662671A89 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		C140C1937585ED6327E7E76E /* button_pressed.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = button_pressed.png; sourceTree = "<group>"; };
+		C1768475B36B69DCF3EE3D1B /* Blabber.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Blabber.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C570418341ADBB151C3580BD /* select_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = select_normal.png; sourceTree = "<group>"; };
+		CC17C8AB0E2A557AFA697781 /* click.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = click.mp3; sourceTree = "<group>"; };
+		CDC7A1A007E6EA4C1A2E72EF /* text_focused.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = text_focused.png; sourceTree = "<group>"; };
+		CEB8B6946D0556554A0B182A /* users.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = users.png; sourceTree = "<group>"; };
+		D0393A94BEE05538DAA2814E /* unmute.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = unmute.mp3; sourceTree = "<group>"; };
+		D541E1F5E864AF47EBFDCDE9 /* ownbubble_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ownbubble_normal.png; sourceTree = "<group>"; };
+		D606AFFE237FDFDDB3997183 /* message-send.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "message-send.mp3"; sourceTree = "<group>"; };
+		D64162731497F664BE28A45A /* SettingsDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsDrawer.swift; sourceTree = "<group>"; };
+		D7308DE3720BC705B3291964 /* image.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = image.png; sourceTree = "<group>"; };
+		DFE0464FF9BE70CD4486981E /* trash-2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "trash-2.png"; sourceTree = "<group>"; };
+		E77F02D444625DEE32F5DBD5 /* VoiceEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceEngine.swift; sourceTree = "<group>"; };
+		EC415264E7AB143DC03BD3BD /* text_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = text_normal.png; sourceTree = "<group>"; };
+		EEFDC7BE7D611FDC94855C1A /* x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = x.png; sourceTree = "<group>"; };
+		F4B101082BAF7998FC32093A /* copy.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = copy.png; sourceTree = "<group>"; };
+		F92E2EFA8AB066844A7E3B53 /* CallViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallViews.swift; sourceTree = "<group>"; };
+		FB599CF2BFF19CF1A889EF8A /* file.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = file.png; sourceTree = "<group>"; };
+		FBAFACABC96D406F107FF69C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		4276F3972133DCA0D59774EC /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				ECCB8DF590F927660E787C86 /* BlabberFFI.xcframework in Frameworks */,
+				B5482D85BFE4C3248F96A17F /* Security.framework in Frameworks */,
+				3F8F6B8CB40138747110A51C /* SystemConfiguration.framework in Frameworks */,
+				3E1483676ED1737947697D92 /* Network.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4A65E6BF6D57A158B8ECBEB5 /* Pixel */ = {
+			isa = PBXGroup;
+			children = (
+				6ADF12733C879864EE2C985B /* PixelFrame.swift */,
+				120453A8CDD86767A2F30FC8 /* PxButton.swift */,
+				BA6641C5E607BD3CC460FD1C /* PxIcon.swift */,
+				4277A6D097E52A7D4534F421 /* PxTextField.swift */,
+			);
+			path = Pixel;
+			sourceTree = "<group>";
+		};
+		51929842465292C108E4C7A0 = {
+			isa = PBXGroup;
+			children = (
+				B8404BD5DCA4DB378692BE32 /* Blabber */,
+				BFD103799E4AC03CDADA825A /* Generated */,
+				A985CB6F49465D12CD719B28 /* Frameworks */,
+				F0CBE951B029E88622B56DB3 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		62FB9CA6041AE02CA1283BCC /* icons */ = {
+			isa = PBXGroup;
+			children = (
+				502D0DB3D16D57D4F0D95520 /* check.png */,
+				3C12E801B249636C55F57070 /* chevron-down.png */,
+				245411EC322782DBA64BE9B4 /* chevron-up.png */,
+				A889A5297DE8FF0D47B27B8A /* circle-play.png */,
+				F4B101082BAF7998FC32093A /* copy.png */,
+				FB599CF2BFF19CF1A889EF8A /* file.png */,
+				68F90BFE1CEDC969BE4A96AA /* grip-vertical.png */,
+				54FD51C08C8A2EA273AA6AD0 /* hash.png */,
+				D7308DE3720BC705B3291964 /* image.png */,
+				9D0460D620BFDE7B6561B3AF /* log-out.png */,
+				19D876628FB68FB33D80AEEA /* maximize-2.png */,
+				4520847925625FAAE6336D50 /* message-square.png */,
+				6774FAB1B7BBB0E5273E5478 /* mic-off.png */,
+				1B99AAB6B91A761659F1C3C1 /* mic.png */,
+				A0D7B2F54AF5DB1893BCF154 /* minimize-2.png */,
+				4D6D271142520A56E7B87C74 /* minus.png */,
+				941EFC896C0006F9DB802340 /* paperclip.png */,
+				85F5CDBFC4A4D822EC0731CD /* phone-off.png */,
+				3FFD95AB88D509F64BCEE585 /* plus.png */,
+				1F30F7C48785C3538F5CCEA9 /* send.png */,
+				9EA6E29494F09FE0B04A8EB0 /* server.png */,
+				2A14D9FC4BD093784597CF82 /* settings.png */,
+				64D180862036A19CFBE08DD5 /* share-2.png */,
+				913E147088AE17F5B80CA2FE /* square.png */,
+				DFE0464FF9BE70CD4486981E /* trash-2.png */,
+				CEB8B6946D0556554A0B182A /* users.png */,
+				81D6E7F479E6985C57E66ED0 /* volume-2.png */,
+				EEFDC7BE7D611FDC94855C1A /* x.png */,
+			);
+			path = icons;
+			sourceTree = "<group>";
+		};
+		64E6BC57CDFC12815A604B6F /* ui */ = {
+			isa = PBXGroup;
+			children = (
+				8406A83A45B98A3450682A04 /* bubble_normal.png */,
+				610DC172D2F332D8BDA19AB3 /* button_disabled.png */,
+				4EB931DEE2461CF03EC6A2BD /* button_hovered.png */,
+				1BDF833CF9CC3FFEBBA1D6D8 /* button_normal.png */,
+				C140C1937585ED6327E7E76E /* button_pressed.png */,
+				60E0A49849F340228AFD7064 /* chatsegment_normal.png */,
+				35043BCE03302D168BAC39AE /* ghostbutton_hovered.png */,
+				8CCA5CDF961DA8208D621E29 /* ghostbutton_normal.png */,
+				933FF6234FA4ED41A0DBE4DC /* normal_divider_h.png */,
+				4300933D0E4773D3E3EF265C /* normal_divider_v.png */,
+				D541E1F5E864AF47EBFDCDE9 /* ownbubble_normal.png */,
+				2B05DE06F72B1F3D1D657D49 /* panel_normal.png */,
+				3DCC46CE84D8CC3CAE2191F1 /* segment_normal.png */,
+				C570418341ADBB151C3580BD /* select_normal.png */,
+				0C89E694907A6855E8965CC6 /* selectlist_normal.png */,
+				5E293B1F7773613F9D4A49A8 /* sendbutton_hovered.png */,
+				43EE835A281FF3BECAFA61AF /* sendbutton_normal.png */,
+				3D562EE16FFD17DDBD64C79F /* sendbutton_pressed.png */,
+				CDC7A1A007E6EA4C1A2E72EF /* text_focused.png */,
+				EC415264E7AB143DC03BD3BD /* text_normal.png */,
+			);
+			path = ui;
+			sourceTree = "<group>";
+		};
+		7BD4F4757DB28761420FFF0F /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				94F08EAE7DD91FB54D0DE65C /* logo.png */,
+				62FB9CA6041AE02CA1283BCC /* icons */,
+				E8276DFA6E84619B795CF419 /* sounds */,
+				64E6BC57CDFC12815A604B6F /* ui */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		A985CB6F49465D12CD719B28 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				23C565374BBDEAFC17A8DDBD /* BlabberFFI.xcframework */,
+				09FF040FE08755F0DFD73346 /* Network.framework */,
+				B4979F42139AA2E528C878AF /* Security.framework */,
+				0FCCA1830FB2A38419DECF74 /* SystemConfiguration.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		B8404BD5DCA4DB378692BE32 /* Blabber */ = {
+			isa = PBXGroup;
+			children = (
+				FBAFACABC96D406F107FF69C /* Assets.xcassets */,
+				1BEC9B78D9EB13818EA91204 /* BlabberApp.swift */,
+				50D56916B91D6E9F687F0580 /* BlabberService.swift */,
+				BE4FF3C58571D1B662671A89 /* Info.plist */,
+				1DE9348994794F548DE90892 /* SoundPlayer.swift */,
+				B0CBC6DD76A26E32BB737F08 /* Theme.swift */,
+				E77F02D444625DEE32F5DBD5 /* VoiceEngine.swift */,
+				4A65E6BF6D57A158B8ECBEB5 /* Pixel */,
+				7BD4F4757DB28761420FFF0F /* Resources */,
+				FAAEC14B7899AD7C266ECA67 /* Views */,
+			);
+			path = Blabber;
+			sourceTree = "<group>";
+		};
+		BFD103799E4AC03CDADA825A /* Generated */ = {
+			isa = PBXGroup;
+			children = (
+				4FABA199F89BDF3FC4D6B7A2 /* blabber_ffi.swift */,
+			);
+			path = Generated;
+			sourceTree = "<group>";
+		};
+		E8276DFA6E84619B795CF419 /* sounds */ = {
+			isa = PBXGroup;
+			children = (
+				B8FF7CD0AFF3108C7DF2A0E3 /* call-join.mp3 */,
+				746E9E002D379CCCC91BA4FA /* call-leave.mp3 */,
+				CC17C8AB0E2A557AFA697781 /* click.mp3 */,
+				3C7BAF5EA9DFDD9DD2DC6768 /* message-receive.mp3 */,
+				D606AFFE237FDFDDB3997183 /* message-send.mp3 */,
+				7712921D94183B802CD65C8C /* mute.mp3 */,
+				D0393A94BEE05538DAA2814E /* unmute.mp3 */,
+			);
+			path = sounds;
+			sourceTree = "<group>";
+		};
+		F0CBE951B029E88622B56DB3 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				C1768475B36B69DCF3EE3D1B /* Blabber.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		FAAEC14B7899AD7C266ECA67 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				F92E2EFA8AB066844A7E3B53 /* CallViews.swift */,
+				29F16C75AD21DA5D037189BD /* ChatView.swift */,
+				51B101FDF75AC17B4C6F5905 /* Components.swift */,
+				80D6156E6B54386991C41C8C /* HomeView.swift */,
+				9CCA04C6574A3888A7FEC91E /* LoginView.swift */,
+				7F8087AF03BAC7E30DD94AB6 /* MainShellView.swift */,
+				84C9370BF7C7DA1328FBBFB4 /* RootView.swift */,
+				D64162731497F664BE28A45A /* SettingsDrawer.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		D7DE9A3712E541773FBF4DA5 /* Blabber */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 13AF99196C582A7F504FD65D /* Build configuration list for PBXNativeTarget "Blabber" */;
+			buildPhases = (
+				C6F77C924A7AF288E4A7225F /* Sources */,
+				CC9ACCDFF043F0824C38FD18 /* Resources */,
+				4276F3972133DCA0D59774EC /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Blabber;
+			packageProductDependencies = (
+			);
+			productName = Blabber;
+			productReference = C1768475B36B69DCF3EE3D1B /* Blabber.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		FC7DD011CA9FA9CBDE226A3C /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					D7DE9A3712E541773FBF4DA5 = {
+						DevelopmentTeam = 4SQCYYY93G;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = A02BBB72C7A3A1FA809B9D05 /* Build configuration list for PBXProject "Blabber" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 51929842465292C108E4C7A0;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = F0CBE951B029E88622B56DB3 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D7DE9A3712E541773FBF4DA5 /* Blabber */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		CC9ACCDFF043F0824C38FD18 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E678EB9C8F7C4B8FC39D14F9 /* Assets.xcassets in Resources */,
+				176EA13EBE3DCD85FEFF4FD7 /* bubble_normal.png in Resources */,
+				12BBE749E6425DA3D19DCEE1 /* button_disabled.png in Resources */,
+				E3894B08AC4BA922A221D650 /* button_hovered.png in Resources */,
+				AAD5F486EB13E9A805D5579B /* button_normal.png in Resources */,
+				9D31FAE71F66AB300BC3E106 /* button_pressed.png in Resources */,
+				6FD1A4262763EDF8DC446059 /* call-join.mp3 in Resources */,
+				CD640918B490D1389900569F /* call-leave.mp3 in Resources */,
+				4B1004A84A5DAB4CDF0F76EE /* chatsegment_normal.png in Resources */,
+				230B95BBE0A17661848DFB62 /* check.png in Resources */,
+				D836461098161D7833C76E69 /* chevron-down.png in Resources */,
+				534ADD831E188464BB2A1609 /* chevron-up.png in Resources */,
+				D29537CBA4E4BF266B94D7B5 /* circle-play.png in Resources */,
+				CE1F902ADFC74ADFD24D2D75 /* click.mp3 in Resources */,
+				3BA6A8584F46C634B339A3E1 /* copy.png in Resources */,
+				7C8BF799D27E8E07EF06DE5E /* file.png in Resources */,
+				B8EFA5851D4AB7539BEE576B /* ghostbutton_hovered.png in Resources */,
+				E2CC6C68146F84FFBCC44DC2 /* ghostbutton_normal.png in Resources */,
+				B6546E0F4132A8832D520AF9 /* grip-vertical.png in Resources */,
+				3F8E8F1088089D76F8E94F9B /* hash.png in Resources */,
+				7738709791C2A116A15C2A10 /* image.png in Resources */,
+				5BEA6FC93BA0BAC07160F289 /* log-out.png in Resources */,
+				92CBAE8DFD346847EAA366FB /* logo.png in Resources */,
+				DC144DB3606C960F1EDE8D79 /* maximize-2.png in Resources */,
+				9C7BE6ABB8BE0A50AFEE0005 /* message-receive.mp3 in Resources */,
+				1B72D80A6D2A58BDF4662058 /* message-send.mp3 in Resources */,
+				4F514C58E5F29D3ADD0F992F /* message-square.png in Resources */,
+				88619870613120C638DE2700 /* mic-off.png in Resources */,
+				CCDA2CD228FE13B7D8ABA51C /* mic.png in Resources */,
+				08D8BD8CDCB6A73C22530E08 /* minimize-2.png in Resources */,
+				F5EED2A06ACF3A835F45F38C /* minus.png in Resources */,
+				2AB38073D584C1BC6575B7EE /* mute.mp3 in Resources */,
+				0CD1BD3F5679D36DE50C025E /* normal_divider_h.png in Resources */,
+				20D5667605F32BD7A5601A88 /* normal_divider_v.png in Resources */,
+				903953CB419DD483CD749B6B /* ownbubble_normal.png in Resources */,
+				7670E0EE3B02FE74738D69DA /* panel_normal.png in Resources */,
+				3F68F55B53621CF9CF9E3416 /* paperclip.png in Resources */,
+				94796996A7CD93D96EED2C77 /* phone-off.png in Resources */,
+				33A01F4C619C93930BB9A842 /* plus.png in Resources */,
+				6B283172EA1C65615D649FD7 /* segment_normal.png in Resources */,
+				CF76926D2CE13B00B9F9D6A2 /* select_normal.png in Resources */,
+				BBF7D742B7B7B4008AEF28D3 /* selectlist_normal.png in Resources */,
+				CCBAEBFD45DEC8ED739CBC3B /* send.png in Resources */,
+				D4F49258541CACE89DB2C00B /* sendbutton_hovered.png in Resources */,
+				D5E3D64267629A269C26FDB6 /* sendbutton_normal.png in Resources */,
+				A8670865D8A7D9A1D2C16102 /* sendbutton_pressed.png in Resources */,
+				6AE75AC81277B2EEAC09186F /* server.png in Resources */,
+				3BF4E7CF83B182ACA163C49B /* settings.png in Resources */,
+				6EE17AD3696E109E84403D5B /* share-2.png in Resources */,
+				1E2BC9CE4A16EBC0ED684DDB /* square.png in Resources */,
+				8B01C051D0E9891B51AC1E1B /* text_focused.png in Resources */,
+				31B1DB64E2EFE91D342BF17A /* text_normal.png in Resources */,
+				DCA6A41BEA5112A07FE9D2C6 /* trash-2.png in Resources */,
+				54E32E5C19630B1B5BAAE621 /* unmute.mp3 in Resources */,
+				F8128E6FC77BD8EDD2BAC573 /* users.png in Resources */,
+				72814DF53424BEA1F73755FD /* volume-2.png in Resources */,
+				00DFF48D543F9786E5244207 /* x.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		C6F77C924A7AF288E4A7225F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				045B504B2AE4D0BB7FA2A8A7 /* BlabberApp.swift in Sources */,
+				E185376CF6BD01AB3BFD531E /* BlabberService.swift in Sources */,
+				8F87B021C6A809F2AA7EB58D /* CallViews.swift in Sources */,
+				993686849ADA4E0653C2A518 /* ChatView.swift in Sources */,
+				03834146F26B407C1F703000 /* Components.swift in Sources */,
+				BC45D4BB1898C2F3866443E7 /* HomeView.swift in Sources */,
+				FCAA481CB02FE956C8D32B81 /* LoginView.swift in Sources */,
+				35C886679E882C942B37725B /* MainShellView.swift in Sources */,
+				4E002D50A7C041DB36329074 /* PixelFrame.swift in Sources */,
+				AEB812DCC8A2F93E4982F42C /* PxButton.swift in Sources */,
+				4314D290053B97098306C2C3 /* PxIcon.swift in Sources */,
+				EFF77F1ED8174B1D90B31750 /* PxTextField.swift in Sources */,
+				88419691AD54E389CBB5308A /* RootView.swift in Sources */,
+				EF3EED56FBAC17FB5C6FE6C5 /* SettingsDrawer.swift in Sources */,
+				C78B02875BB4826DBD640C53 /* SoundPlayer.swift in Sources */,
+				39962D3FD2F44A98DD35F980 /* Theme.swift in Sources */,
+				9EEDF7EC072EF721099764AB /* VoiceEngine.swift in Sources */,
+				C64DF5CB663FC033A36429D8 /* blabber_ffi.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		1A243722112CFCB4DFF99B91 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = 4SQCYYY93G;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		BFAA992B5FC56EEF9D7574D5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_BITCODE = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"Generated\"",
+				);
+				INFOPLIST_FILE = Blabber/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.robotibe.blabber;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		C7D4ADECA0A4CF0C0A328707 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_BITCODE = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"Generated\"",
+				);
+				INFOPLIST_FILE = Blabber/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.robotibe.blabber;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		CD76E625F6F2278390E4869B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = 4SQCYYY93G;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		13AF99196C582A7F504FD65D /* Build configuration list for PBXNativeTarget "Blabber" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C7D4ADECA0A4CF0C0A328707 /* Debug */,
+				BFAA992B5FC56EEF9D7574D5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A02BBB72C7A3A1FA809B9D05 /* Build configuration list for PBXProject "Blabber" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1A243722112CFCB4DFF99B91 /* Debug */,
+				CD76E625F6F2278390E4869B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = FC7DD011CA9FA9CBDE226A3C /* Project object */;
+}

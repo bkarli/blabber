@@ -34,7 +34,9 @@ mkdir -p "$OUT" "$BUILD"
 echo "==> Building static libs for iOS targets ($PROFILE)"
 DEVICE_TARGET="aarch64-apple-ios"
 SIM_TARGETS=("x86_64-apple-ios" "aarch64-apple-ios-sim")
-for t in "$DEVICE_TARGET" "${SIM_TARGETS[@]}"; do
+# DEVICE_ONLY=1 skips the simulator slices (CI archives only need the device).
+if [ "${DEVICE_ONLY:-0}" = "1" ]; then SIM_TARGETS=(); fi
+for t in "$DEVICE_TARGET" ${SIM_TARGETS[@]+"${SIM_TARGETS[@]}"}; do
   echo "    - $t"
   cargo build "${CARGO_FLAGS[@]}" --target "$t"
 done
@@ -43,13 +45,16 @@ TDIR="target"
 DEVICE_LIB="$TDIR/$DEVICE_TARGET/$PROFILE/$LIB"
 
 # Fat simulator lib (Intel + Apple Silicon) so the framework runs on any Mac.
-echo "==> Creating fat simulator library"
-SIM_LIB="$BUILD/sim/$LIB"
-mkdir -p "$BUILD/sim"
-lipo -create \
-  "$TDIR/x86_64-apple-ios/$PROFILE/$LIB" \
-  "$TDIR/aarch64-apple-ios-sim/$PROFILE/$LIB" \
-  -output "$SIM_LIB"
+SIM_LIB=""
+if [ "${DEVICE_ONLY:-0}" != "1" ]; then
+  echo "==> Creating fat simulator library"
+  SIM_LIB="$BUILD/sim/$LIB"
+  mkdir -p "$BUILD/sim"
+  lipo -create \
+    "$TDIR/x86_64-apple-ios/$PROFILE/$LIB" \
+    "$TDIR/aarch64-apple-ios-sim/$PROFILE/$LIB" \
+    -output "$SIM_LIB"
+fi
 
 # ---------------------------------------------------------------------------
 # Swift bindings + C headers, generated from the host library's metadata.
@@ -73,10 +78,9 @@ cp "$GEN/blabber_ffiFFI.h" "$HEADERS/"
 cp "$GEN/blabber_ffiFFI.modulemap" "$HEADERS/module.modulemap"
 
 echo "==> Creating BlabberFFI.xcframework"
-xcodebuild -create-xcframework \
-  -library "$DEVICE_LIB" -headers "$HEADERS" \
-  -library "$SIM_LIB"    -headers "$HEADERS" \
-  -output "$OUT/BlabberFFI.xcframework"
+XCF_ARGS=(-library "$DEVICE_LIB" -headers "$HEADERS")
+if [ -n "$SIM_LIB" ]; then XCF_ARGS+=(-library "$SIM_LIB" -headers "$HEADERS"); fi
+xcodebuild -create-xcframework "${XCF_ARGS[@]}" -output "$OUT/BlabberFFI.xcframework"
 
 echo "==> Done:"
 echo "    $OUT/BlabberFFI.xcframework"

@@ -10,7 +10,10 @@ Cargo.lock
 
 # iOS build artifacts
 blabber-ios/Generated/BlabberFFI.xcframework/
-blabber-ios/Blabber.xcodeproj/
+blabber-ios/Blabber.xcodeproj/xcuserdata/
+blabber-ios/Blabber.xcodeproj/project.xcworkspace/xcuserdata/
 blabber-ios/DerivedData/
+blabber-ios/DerivedDataDevice/
+blabber-ios/.DS_Store
 target/ios-xcframework/
 *.xcuserstate
