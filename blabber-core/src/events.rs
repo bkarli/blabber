@@ -16,6 +16,9 @@ pub enum AppEvent {
         room_id: Uuid,
         unread: bool,
     },
+    OnlineChanged {
+        online: bool,
+    },
     MemberChanged {
         space_id: Uuid,
         member: MemberView,

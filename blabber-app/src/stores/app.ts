@@ -48,6 +48,7 @@ export interface Message {
 export type AppEvent =
   | { type: 'NewMessage'; space_id: string; room_id: string; message: Message }
   | { type: 'RoomUnreadChanged'; space_id: string; room_id: string; unread: boolean }
+  | { type: 'OnlineChanged'; online: boolean }
   | { type: 'MemberChanged'; space_id: string; member: Member }
   | { type: 'MemberLeft'; space_id: string; author_id: string }
   | { type: 'NewRoom'; space_id: string; room_id: string; room_name: string }
@@ -77,6 +78,7 @@ export interface Snapshot {
   spaces: SpaceSnapshot[];
   call: CallState | null;
   unread: string[];
+  online: boolean;
 }
 
 function nameOf(member: Member | undefined, id: string) {
@@ -94,6 +96,7 @@ export const useAppStore = defineStore('app', {
     call: null as CallState | null,
     callViewMode: 'fullscreen' as 'fullscreen' | 'minimized',
     participantsByRoom: {} as Record<string, string[]>,
+    online: false,
     initialized: false,
   }),
 
@@ -174,10 +177,14 @@ export const useAppStore = defineStore('app', {
       this.participantsByRoom = Object.fromEntries(snapshot.spaces.flatMap((s) => Object.entries(s.participants)));
       this.call = snapshot.call;
       this.unreadRoomIds = Object.fromEntries(snapshot.unread.map((id) => [id, true]));
+      this.online = snapshot.online;
     },
 
     dispatch(payload: AppEvent) {
       console.debug('[app-event]', payload);
+      if (payload.type !== 'SpaceAdded' && 'space_id' in payload && !this.spaces.some((s) => s.id === payload.space_id)) {
+        return;
+      }
       if (payload.type === 'NewMessage') {
         this.handleNewMessage(payload);
       } else if (payload.type === 'RoomUnreadChanged') {
@@ -200,6 +207,8 @@ export const useAppStore = defineStore('app', {
         this.removeSpace(payload.space_id);
       } else if (payload.type === 'CallStateChanged') {
         this.call = payload.call;
+      } else if (payload.type === 'OnlineChanged') {
+        this.online = payload.online;
       }
     },
 
