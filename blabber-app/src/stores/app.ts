@@ -65,11 +65,13 @@ export interface CallState {
   muted: boolean;
 }
 
+function nameOf(member: Member | undefined, id: string) {
+  return member?.display_name ?? id.slice(0, 8);
+}
+
 export const useAppStore = defineStore('app', {
   state: () => ({
     spaces: [] as SpaceInfo[],
-    myAuthorIdBySpace: {} as Record<string, string>,
-    myEndpointId: null as string | null,
     roomsBySpace: {} as Record<string, RoomInfo[]>,
     channelsBySpace: {} as Record<string, ChannelInfo[]>,
     membersBySpace: {} as Record<string, Member[]>,
@@ -92,21 +94,26 @@ export const useAppStore = defineStore('app', {
     callParticipants: (state) => (state.call ? state.participantsByRoom[state.call.room_id] ?? [] : []),
     isMuted: (state) => state.call?.muted ?? false,
 
-    myAuthorIdFor: (state) => (spaceId: string) => state.myAuthorIdBySpace[spaceId] ?? null,
+    memberByAuthor: (state) => (spaceId: string, authorId: string) =>
+      (state.membersBySpace[spaceId] ?? []).find((m) => m.author_id === authorId),
 
-    memberNameFor: (state) => (spaceId: string, authorId: string) => {
-      const member = (state.membersBySpace[spaceId] ?? []).find((m) => m.author_id === authorId);
-      return member?.display_name ?? authorId.slice(0, 8);
+    memberByEndpoint: (state) => (spaceId: string, endpointId: string) =>
+      (state.membersBySpace[spaceId] ?? []).find((m) => m.endpoint_id === endpointId),
+
+    isMine(): (spaceId: string, authorId: string) => boolean {
+      return (spaceId, authorId) => this.memberByAuthor(spaceId, authorId)?.is_me ?? false;
+    },
+
+    memberNameFor(): (spaceId: string, authorId: string) => string {
+      return (spaceId, authorId) => nameOf(this.memberByAuthor(spaceId, authorId), authorId);
     },
 
     displayNameFor(): (spaceId: string, authorId: string) => string {
-      return (spaceId, authorId) =>
-        authorId === this.myAuthorIdBySpace[spaceId] ? 'You' : this.memberNameFor(spaceId, authorId);
+      return (spaceId, authorId) => (this.isMine(spaceId, authorId) ? 'You' : this.memberNameFor(spaceId, authorId));
     },
 
-    displayNameForEndpoint: (state) => (spaceId: string, endpointId: string) => {
-      const member = (state.membersBySpace[spaceId] ?? []).find((m) => m.endpoint_id === endpointId);
-      return member?.display_name ?? endpointId.slice(0, 8);
+    displayNameForEndpoint(): (spaceId: string, endpointId: string) => string {
+      return (spaceId, endpointId) => nameOf(this.memberByEndpoint(spaceId, endpointId), endpointId);
     },
   },
 
@@ -116,13 +123,9 @@ export const useAppStore = defineStore('app', {
       this.initialized = true;
 
       try {
-        this.myEndpointId = await invoke<string>('my_endpoint_id');
-      } catch (e) {
-        console.error('failed to load own endpoint id', e);
-      }
-
-      try {
-        this.spaces = await invoke<SpaceInfo[]>('list_servers');
+        for (const space of await invoke<SpaceInfo[]>('list_servers')) {
+          this.replaceOrAddSpace(space);
+        }
       } catch (e) {
         console.error('failed to load initial spaces', e);
       }
@@ -176,8 +179,8 @@ export const useAppStore = defineStore('app', {
       }
     },
 
-    handleCallParticipantLeft({ room_id, endpoint_id }: { space_id: string; room_id: string; endpoint_id: string }) {
-      if (room_id === this.call?.room_id && endpoint_id !== this.myEndpointId) {
+    handleCallParticipantLeft({ space_id, room_id, endpoint_id }: { space_id: string; room_id: string; endpoint_id: string }) {
+      if (room_id === this.call?.room_id && !this.memberByEndpoint(space_id, endpoint_id)?.is_me) {
         useSoundEffectsStore().play('call-leave');
       }
       if (this.participantsByRoom[room_id]) {
@@ -194,7 +197,7 @@ export const useAppStore = defineStore('app', {
         list.push(message);
         list.sort((a, b) => a.sent_at - b.sent_at);
         // our own message already played 'message-send' from sendMessage() directly
-        if (message.author !== this.myAuthorIdBySpace[space_id]) {
+        if (!this.isMine(space_id, message.author)) {
           useSoundEffectsStore().play('message-receive');
           if (room_id !== this.activeRoomId) {
             this.unreadRoomIds[room_id] = true;
@@ -244,11 +247,19 @@ export const useAppStore = defineStore('app', {
         this.spaces[index] = info;
       } else {
         this.spaces.push(info);
+        this.loadMembers(info.id).catch((e) => console.error('failed to load members', info.id, e));
       }
     },
 
     removeSpace(spaceId: string) {
       this.spaces = this.spaces.filter((s) => s.id !== spaceId);
+      for (const room of this.roomsBySpace[spaceId] ?? []) {
+        delete this.messagesByRoom[room.id];
+        delete this.unreadRoomIds[room.id];
+      }
+      for (const channel of this.channelsBySpace[spaceId] ?? []) {
+        delete this.participantsByRoom[channel.id];
+      }
       delete this.roomsBySpace[spaceId];
       delete this.channelsBySpace[spaceId];
       delete this.membersBySpace[spaceId];
@@ -415,16 +426,7 @@ export const useAppStore = defineStore('app', {
       useSoundEffectsStore().play(muted ? 'mute' : 'unmute');
     },
 
-    async loadMyAuthorId(spaceId: string) {
-      try {
-        this.myAuthorIdBySpace[spaceId] = await invoke<string>('get_my_author_id', { spaceId });
-      } catch (e) {
-        console.error('failed to load own author id for space', spaceId, e);
-      }
-    },
-
     async loadMembers(spaceId: string) {
-      await this.loadMyAuthorId(spaceId);
       const members = await invoke<Member[]>('list_members', { spaceId });
       const merged = new Map(
         (this.membersBySpace[spaceId] ?? []).map((m) => [m.author_id, m])

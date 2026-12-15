@@ -23,8 +23,14 @@ export const useAuthStore = defineStore('auth', {
     },
     async logout() {
       await api.logout();
-      // the backend ended the session (incl. any call); drop everything the old
-      // identity loaded, the call overlay included since it lives outside the router
+      this.endSession();
+    },
+    async deleteIdentity() {
+      if (!this.displayName) return;
+      await api.deleteIdentity(this.displayName);
+      this.endSession();
+    },
+    endSession() {
       useAppStore().reset();
       this.displayName = null;
       router.push({ name: 'login' });

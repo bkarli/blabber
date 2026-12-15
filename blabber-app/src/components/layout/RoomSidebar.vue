@@ -79,7 +79,6 @@ async function handleLeave() {
 
 async function joinChannel(channelId: string) {
   try {
-    await store.loadMembers(props.spaceId);
     await store.joinCallRoom(props.spaceId, channelId);
   } catch (e) {
     console.error('failed to join call room', e);
@@ -88,7 +87,6 @@ async function joinChannel(channelId: string) {
 onMounted(() => {
   store.loadRooms(props.spaceId);
   store.loadChannels(props.spaceId);
-  store.loadMembers(props.spaceId);
 });
 
 watch(
@@ -96,7 +94,6 @@ watch(
   (newSpaceId) => {
     store.loadRooms(newSpaceId);
     store.loadChannels(newSpaceId);
-    store.loadMembers(newSpaceId);
   }
 );
 </script>

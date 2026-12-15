@@ -29,22 +29,15 @@ const creating = ref(false);
 const error = ref<string | null>(null);
 
 // everyone except relays and yourself
-const members = computed(() => {
-  const me = store.myAuthorIdFor(props.spaceId);
-  return store
-    .membersFor(props.spaceId)
-    .filter((m) => !m.is_relay && m.author_id !== me);
-});
+const members = computed(() =>
+  store.membersFor(props.spaceId).filter((m) => !m.is_relay && !m.is_me)
+);
 
 const filteredMembers = computed(() => {
   const q = memberSearch.value.trim().toLowerCase();
   return q
     ? members.value.filter((m) => m.display_name.toLowerCase().includes(q))
     : members.value;
-});
-
-watch(open, (isOpen) => {
-  if (isOpen) store.loadMembers(props.spaceId).catch((e) => console.error(e));
 });
 
 watch(isPrivate, (checked) => {

@@ -30,7 +30,7 @@ interface MessageGroup {
 const grouped = computed(() => {
   const groups: MessageGroup[] = [];
   for (const msg of messages.value) {
-    const isOwn = msg.author === store.myAuthorIdFor(props.spaceId);
+    const isOwn = store.isMine(props.spaceId, msg.author);
     const last = groups[groups.length - 1];
     if (last && last.author === msg.author) {
       last.contents.push({ content: msg.content, sentAt: msg.sent_at });
@@ -129,7 +129,7 @@ function formatTime(ms: number) {
           </div>
 
           <BubbleGroup>
-            <template v-for="(item, j) in group.contents" :key="j">
+            <template v-for="item in group.contents" :key="`${group.author}:${item.sentAt}`">
               <!-- ghost variant: no shadcn fill or rounding; its max-w-full needs the data-variant override -->
               <Bubble
                 v-if="'Text' in item.content"

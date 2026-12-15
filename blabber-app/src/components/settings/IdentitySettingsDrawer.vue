@@ -116,11 +116,9 @@ async function handleDelete() {
   deleteError.value = null;
   deleting.value = true;
   try {
-    await api.deleteIdentity(auth.displayName);
+    await auth.deleteIdentity();
     confirmDeleteOpen.value = false;
     open.value = false;
-    auth.displayName = null;
-    window.location.reload();
   } catch (e) {
     deleteError.value = String(e);
   } finally {
@@ -131,8 +129,8 @@ async function handleDelete() {
 async function handleLogout(){
   if (!auth.displayName) return;
   try {
-    await api.logout();
-    window.location.reload();
+    await auth.logout();
+    open.value = false;
   } catch (e) {
     deleteError.value = String(e);
   }

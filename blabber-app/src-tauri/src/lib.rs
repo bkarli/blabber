@@ -11,7 +11,7 @@ mod event_bridge;
 mod result_ext;
 
 use login::{create_identity, list_identities, login, logout, delete_identity};
-use room::{create_room, list_rooms, send_message, list_messages, get_my_author_id, send_image, my_endpoint_id, send_file, get_media};
+use room::{create_room, list_rooms, send_message, list_messages, send_image, my_endpoint_id, send_file, get_media};
 use space::{create_server, list_servers, get_invite, get_relay_invite, join_space, leave_space, list_members};
 use call_room::{create_call_room, list_call_rooms, join_call_room, leave_call_room, current_call, list_call_participants, set_muted};
 use audio::{list_audio_devices, set_input_device, set_output_device, play_sound_effect};
@@ -54,7 +54,6 @@ pub fn run() {
             send_file,
             get_media,
             list_messages,
-            get_my_author_id,
             my_endpoint_id,
             list_members,
             create_call_room,

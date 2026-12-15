@@ -153,13 +153,6 @@ pub async fn list_messages(
 }
 
 #[tauri::command]
-pub async fn get_my_author_id(state: State<'_, AppState>, space_id: Uuid) -> Result<String, String> {
-    let node_guard = state.node.lock().await;
-    let space = require_node(&node_guard)?.space(space_id).stringify_err()?;
-    Ok(space.writable_author().stringify_err()?.to_string())
-}
-
-#[tauri::command]
 pub async fn my_endpoint_id(state: State<'_, AppState>) -> Result<String, String> {
     let node_guard = state.node.lock().await;
     let endpoint = require_node(&node_guard)?
