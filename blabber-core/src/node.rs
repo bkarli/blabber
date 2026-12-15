@@ -18,9 +18,15 @@ use crate::events::AppEvent;
 use crate::invite::{Invite, RelayInvite};
 use crate::presence::{classify_connection, MemberView, Presence};
 use crate::registry::SpaceRegistry;
-use crate::space::Space;
+use crate::space::{Space, SpaceSnapshot};
 use crate::storage::NodeStorage;
 use crate::Identity;
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
+pub struct Snapshot {
+    pub spaces: Vec<SpaceSnapshot>,
+    pub call: Option<CallState>,
+}
 
 pub struct Node {
     identity: Identity,
@@ -83,6 +89,14 @@ impl Node {
 
     pub async fn members(&self, space_id: Uuid) -> Result<Vec<MemberView>> {
         Ok(self.space(space_id)?.members(&self.presence).await)
+    }
+
+    pub async fn snapshot(&self) -> Snapshot {
+        let mut spaces = Vec::new();
+        for space in self.spaces() {
+            spaces.push(space.snapshot(&self.presence).await);
+        }
+        Snapshot { spaces, call: self.current_call() }
     }
 
     pub fn start_presence(&mut self) -> Result<()> {

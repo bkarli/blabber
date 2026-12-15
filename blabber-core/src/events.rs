@@ -1,6 +1,6 @@
 // Events for the Frontend
 use uuid::Uuid;
-use crate::{call_rooms::CallState, presence::MemberView, room::Message};
+use crate::{call_rooms::CallState, presence::MemberView, room::MessageView};
 use serde::{Serialize, Deserialize};
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -9,7 +9,7 @@ pub enum AppEvent {
     NewMessage { // whenever a new message is seen
         space_id: Uuid,
         room_id: Uuid,
-        message: Message
+        message: MessageView
     },
     MemberChanged {
         space_id: Uuid,

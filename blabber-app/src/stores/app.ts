@@ -6,6 +6,8 @@ import { useSoundEffectsStore } from '@/stores/soundEffects';
 // unlisten for the current session's 'app-event' listener. A handle, not UI
 // state, so it lives outside the store state that $reset() wipes.
 let unlistenAppEvents: UnlistenFn | null = null;
+let session = 0;
+let queuedEvents: AppEvent[] | null = null;
 
 export interface SpaceInfo {
   id: string;
@@ -31,17 +33,13 @@ export interface RoomInfo {
   name: string;
 }
 
-export interface ChannelInfo {
-  id: string;
-  name: string;
-}
-
 export type MessageContent =
   | { Text: { text: string } }
   | { Image: { filename: string; mime: string; thumbnail_base64: string; media_key: string } }
   | { File: { filename: string; mime: string; size: number; media_key: string } };
 
 export interface Message {
+  id: string;
   author: string;
   content: MessageContent;
   sent_at: number;
@@ -65,6 +63,20 @@ export interface CallState {
   muted: boolean;
 }
 
+export interface SpaceSnapshot {
+  id: string;
+  name: string;
+  rooms: RoomInfo[];
+  call_rooms: RoomInfo[];
+  members: Member[];
+  participants: Record<string, string[]>;
+}
+
+export interface Snapshot {
+  spaces: SpaceSnapshot[];
+  call: CallState | null;
+}
+
 function nameOf(member: Member | undefined, id: string) {
   return member?.display_name ?? id.slice(0, 8);
 }
@@ -73,7 +85,7 @@ export const useAppStore = defineStore('app', {
   state: () => ({
     spaces: [] as SpaceInfo[],
     roomsBySpace: {} as Record<string, RoomInfo[]>,
-    channelsBySpace: {} as Record<string, ChannelInfo[]>,
+    channelsBySpace: {} as Record<string, RoomInfo[]>,
     membersBySpace: {} as Record<string, Member[]>,
     messagesByRoom: {} as Record<string, Message[]>,
     activeRoomId: null as string | null,
@@ -122,46 +134,69 @@ export const useAppStore = defineStore('app', {
       if (this.initialized) return;
       this.initialized = true;
 
-      try {
-        for (const space of await invoke<SpaceInfo[]>('list_servers')) {
-          this.replaceOrAddSpace(space);
-        }
-      } catch (e) {
-        console.error('failed to load initial spaces', e);
-      }
-
-      try {
-        this.call = await invoke<CallState | null>('current_call');
-      } catch (e) {
-        console.error('failed to load current call', e);
-      }
-
-      unlistenAppEvents = await listen<AppEvent>('app-event', (event) => {
-        const payload = event.payload;
-        console.debug('[app-event]', payload);
-
-        if (payload.type === 'NewMessage') {
-          this.handleNewMessage(payload);
-        } else if (payload.type === 'MemberChanged') {
-          this.handleMemberChanged(payload);
-        } else if (payload.type === 'MemberLeft') {
-          this.handleMemberLeft(payload);
-        } else if (payload.type === 'NewRoom') {
-          this.handleNewRoom(payload);
-        } else if (payload.type === 'NewCallRoom') {
-          this.handleNewCallRoom(payload);
-        } else if (payload.type === 'NewCallParticipant') {
-          this.handleNewCallParticipant(payload);
-        } else if (payload.type === 'CallParticipantLeft') {
-          this.handleCallParticipantLeft(payload);
-        } else if (payload.type === 'SpaceAdded') {
-          this.replaceOrAddSpace({ id: payload.space_id, name: payload.space_name });
-        } else if (payload.type === 'SpaceRemoved') {
-          this.removeSpace(payload.space_id);
-        } else if (payload.type === 'CallStateChanged') {
-          this.call = payload.call;
+      const current = ++session;
+      queuedEvents = [];
+      const unlisten = await listen<AppEvent>('app-event', (event) => {
+        if (queuedEvents) {
+          queuedEvents.push(event.payload);
+        } else {
+          this.dispatch(event.payload);
         }
       });
+      if (current !== session) {
+        unlisten();
+        return;
+      }
+      unlistenAppEvents = unlisten;
+
+      let snapshot: Snapshot | null = null;
+      try {
+        snapshot = await invoke<Snapshot>('snapshot');
+      } catch (e) {
+        console.error('failed to load snapshot', e);
+      }
+      if (current !== session) return;
+      if (snapshot) this.applySnapshot(snapshot);
+
+      const pending = queuedEvents ?? [];
+      queuedEvents = null;
+      for (const payload of pending) {
+        this.dispatch(payload);
+      }
+    },
+
+    applySnapshot(snapshot: Snapshot) {
+      this.spaces = snapshot.spaces.map(({ id, name }) => ({ id, name }));
+      this.roomsBySpace = Object.fromEntries(snapshot.spaces.map((s) => [s.id, s.rooms]));
+      this.channelsBySpace = Object.fromEntries(snapshot.spaces.map((s) => [s.id, s.call_rooms]));
+      this.membersBySpace = Object.fromEntries(snapshot.spaces.map((s) => [s.id, s.members]));
+      this.participantsByRoom = Object.fromEntries(snapshot.spaces.flatMap((s) => Object.entries(s.participants)));
+      this.call = snapshot.call;
+    },
+
+    dispatch(payload: AppEvent) {
+      console.debug('[app-event]', payload);
+      if (payload.type === 'NewMessage') {
+        this.handleNewMessage(payload);
+      } else if (payload.type === 'MemberChanged') {
+        this.handleMemberChanged(payload);
+      } else if (payload.type === 'MemberLeft') {
+        this.handleMemberLeft(payload);
+      } else if (payload.type === 'NewRoom') {
+        this.handleNewRoom(payload);
+      } else if (payload.type === 'NewCallRoom') {
+        this.handleNewCallRoom(payload);
+      } else if (payload.type === 'NewCallParticipant') {
+        this.handleNewCallParticipant(payload);
+      } else if (payload.type === 'CallParticipantLeft') {
+        this.handleCallParticipantLeft(payload);
+      } else if (payload.type === 'SpaceAdded') {
+        this.replaceOrAddSpace({ id: payload.space_id, name: payload.space_name });
+      } else if (payload.type === 'SpaceRemoved') {
+        this.removeSpace(payload.space_id);
+      } else if (payload.type === 'CallStateChanged') {
+        this.call = payload.call;
+      }
     },
 
     handleNewCallRoom({ space_id, room_id, room_name }: { space_id: string; room_id: string; room_name: string }) {
@@ -190,10 +225,7 @@ export const useAppStore = defineStore('app', {
 
     handleNewMessage({ space_id, room_id, message }: { space_id: string; room_id: string; message: Message }) {
       const list = (this.messagesByRoom[room_id] ??= []);
-      const alreadyExists = list.some(
-        (m) => m.author === message.author && m.sent_at === message.sent_at
-      );
-      if (!alreadyExists) {
+      if (!list.some((m) => m.id === message.id)) {
         list.push(message);
         list.sort((a, b) => a.sent_at - b.sent_at);
         // our own message already played 'message-send' from sendMessage() directly
@@ -247,7 +279,6 @@ export const useAppStore = defineStore('app', {
         this.spaces[index] = info;
       } else {
         this.spaces.push(info);
-        this.loadMembers(info.id).catch((e) => console.error('failed to load members', info.id, e));
       }
     },
 
@@ -282,53 +313,6 @@ export const useAppStore = defineStore('app', {
       this.removeSpace(spaceId);
     },
 
-    async loadRooms(spaceId: string) {
-      const rooms = await invoke<RoomInfo[]>('list_rooms', { spaceId });
-      // merge rather than replace: a NewRoom event from the live watcher can
-      // land while this fetch is still in flight, and a stale/incomplete
-      // snapshot resolving afterwards must not erase a room that was just
-      // correctly added - same race as loadMembers below.
-      const merged = new Map((this.roomsBySpace[spaceId] ?? []).map((r) => [r.id, r]));
-      for (const room of rooms) {
-        merged.set(room.id, room);
-      }
-      this.roomsBySpace[spaceId] = Array.from(merged.values());
-    },
-
-    async loadChannels(spaceId: string) {
-      try {
-        const channels = await invoke<ChannelInfo[]>('list_call_rooms', { spaceId });
-        const merged = new Map((this.channelsBySpace[spaceId] ?? []).map((c) => [c.id, c]));
-        for (const channel of channels) {
-          merged.set(channel.id, channel);
-        }
-        this.channelsBySpace[spaceId] = Array.from(merged.values());
-
-        // seed live participant rosters for the sidebar. merge rather than
-        // replace: a NewCallParticipant event can land while these fetches
-        // are in flight, and a stale snapshot resolving afterwards must not
-        // erase it. same race as loadRooms/loadMembers/joinCallRoom.
-        // Removal stays exclusively handled by handleCallParticipantLeft.
-        await Promise.all(
-          channels.map(async (channel) => {
-            try {
-              await this.loadParticipants(spaceId, channel.id);
-            } catch (e) {
-              console.log('failed to load participants for channel', channel.id, e);
-            }
-          })
-        );
-      } catch (e) {
-        console.log('failed to load channels', e);
-      }
-    },
-
-    async loadParticipants(spaceId: string, roomId: string) {
-      const participants = await invoke<string[]>('list_call_participants', { spaceId, roomId });
-      const existing = this.participantsByRoom[roomId] ?? [];
-      this.participantsByRoom[roomId] = Array.from(new Set([...existing, ...participants]));
-    },
-
     async createRoom(spaceId: string, name: string) {
       const room = await invoke<RoomInfo>('create_room', { spaceId, name });
       const list = (this.roomsBySpace[spaceId] ??= []);
@@ -358,15 +342,9 @@ export const useAppStore = defineStore('app', {
 
     async loadMessages(spaceId: string, roomId: string) {
       const messages = await invoke<Message[]>('list_messages', { spaceId, roomId });
-      // merge rather than replace: list_messages can skip a message whose
-      // content blob hasn't finished syncing locally yet (blabber-core's
-      // Room::list_messages), and a NewMessage event can also land while
-      // this fetch is still in flight - same race as loadMembers/loadRooms.
-      // Keyed the same way handleNewMessage's own dedup check is.
-      const key = (m: Message) => `${m.author}:${m.sent_at}`;
-      const merged = new Map((this.messagesByRoom[roomId] ?? []).map((m) => [key(m), m]));
+      const merged = new Map((this.messagesByRoom[roomId] ?? []).map((m) => [m.id, m]));
       for (const message of messages) {
-        merged.set(key(message), message);
+        merged.set(message.id, message);
       }
       this.messagesByRoom[roomId] = Array.from(merged.values()).sort((a, b) => a.sent_at - b.sent_at);
     },
@@ -397,7 +375,6 @@ export const useAppStore = defineStore('app', {
       this.call = await invoke<CallState>('join_call_room', { spaceId, roomId });
       this.callViewMode = 'fullscreen';
       useSoundEffectsStore().play('call-join');
-      await this.loadParticipants(spaceId, roomId);
     },
 
     async leaveCallRoom() {
@@ -408,6 +385,8 @@ export const useAppStore = defineStore('app', {
 
     /** Drops all session state (call state included) on logout, so the next identity's init() starts fresh. */
     reset() {
+      session++;
+      queuedEvents = null;
       unlistenAppEvents?.();
       unlistenAppEvents = null;
       this.$reset();
@@ -424,17 +403,6 @@ export const useAppStore = defineStore('app', {
     async setMuted(muted: boolean) {
       this.call = await invoke<CallState | null>('set_muted', { muted });
       useSoundEffectsStore().play(muted ? 'mute' : 'unmute');
-    },
-
-    async loadMembers(spaceId: string) {
-      const members = await invoke<Member[]>('list_members', { spaceId });
-      const merged = new Map(
-        (this.membersBySpace[spaceId] ?? []).map((m) => [m.author_id, m])
-      );
-      for (const member of members) {
-        merged.set(member.author_id, member);
-      }
-      this.membersBySpace[spaceId] = Array.from(merged.values());
     },
   },
 });

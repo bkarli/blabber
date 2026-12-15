@@ -6,7 +6,7 @@
 #![allow(dead_code)] // not every test file uses every helper
 
 use anyhow::Result;
-use blabber_core::room::{Message, MessageContent};
+use blabber_core::room::{MessageContent, MessageView};
 use blabber_core::space::Space;
 use blabber_core::{Identity, Node};
 use tempfile::TempDir;
@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 /// Extracts the text of a Text-content message, for convenient assertions
 /// (`assert!(history.iter().any(|m| message_text(m) == Some("hi")))`).
-pub fn message_text(message: &Message) -> Option<&str> {
-    match &message.content {
+pub fn message_text(message: &MessageView) -> Option<&str> {
+    match &message.message.content {
         MessageContent::Text { text } => Some(text.as_str()),
         _ => None,
     }

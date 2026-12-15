@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { initials } from '@/lib/utils';
 import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
-import { ref, computed, onMounted, watch } from 'vue';
+import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import PxButton from '@/components/pixel/PxButton.vue';
@@ -84,18 +84,6 @@ async function joinChannel(channelId: string) {
     console.error('failed to join call room', e);
   }
 }
-onMounted(() => {
-  store.loadRooms(props.spaceId);
-  store.loadChannels(props.spaceId);
-});
-
-watch(
-  () => props.spaceId,
-  (newSpaceId) => {
-    store.loadRooms(newSpaceId);
-    store.loadChannels(newSpaceId);
-  }
-);
 </script>
 
 <template>

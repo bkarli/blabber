@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -91,6 +91,34 @@ struct Sealed {
 /// are cleartext so a keyless relay can still find and distribute them.
 /// A blind relay has no key and no `Sealed`: it can sync and seed every doc,
 /// but never decrypt or write real content.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct RoomInfo {
+    pub id: Uuid,
+    pub name: String,
+}
+
+impl From<&Room> for RoomInfo {
+    fn from(room: &Room) -> Self {
+        Self { id: room.id, name: room.name.clone() }
+    }
+}
+
+impl From<&CallRoom> for RoomInfo {
+    fn from(room: &CallRoom) -> Self {
+        Self { id: room.id, name: room.name.clone() }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct SpaceSnapshot {
+    pub id: Uuid,
+    pub name: String,
+    pub rooms: Vec<RoomInfo>,
+    pub call_rooms: Vec<RoomInfo>,
+    pub members: Vec<MemberView>,
+    pub participants: HashMap<Uuid, Vec<String>>,
+}
+
 #[derive(Clone)]
 pub struct Space {
     id: Uuid,
@@ -361,6 +389,24 @@ impl Space {
     pub async fn members(&self, presence: &Presence) -> Vec<MemberView> {
         let cache = self.member_cache.lock().await.clone();
         cache.into_iter().map(|m| self.member_view(m, presence)).collect()
+    }
+
+    pub async fn snapshot(&self, presence: &Presence) -> SpaceSnapshot {
+        let rooms = self.rooms.lock().await.iter().map(RoomInfo::from).collect();
+        let call_rooms = self.call_rooms.lock().await.clone();
+        let mut participants = HashMap::new();
+        for room in &call_rooms {
+            let active = room.list_active_members(self.blobs.clone()).await.unwrap_or_default();
+            participants.insert(room.id, active);
+        }
+        SpaceSnapshot {
+            id: self.id,
+            name: self.name.clone(),
+            rooms,
+            call_rooms: call_rooms.iter().map(RoomInfo::from).collect(),
+            members: self.members(presence).await,
+            participants,
+        }
     }
 
     pub(crate) fn online_endpoints(&self) -> Vec<EndpointId> {

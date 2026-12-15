@@ -16,11 +16,13 @@ const store = useAppStore();
 const messages = computed(() => store.messagesFor(props.roomId));
 
 interface ContentWithTime {
+  id: string;
   content: MsgContent;
   sentAt: number;
 }
 
 interface MessageGroup {
+  id: string;
   author: string;
   sentAt: number;
   contents: ContentWithTime[];
@@ -33,12 +35,13 @@ const grouped = computed(() => {
     const isOwn = store.isMine(props.spaceId, msg.author);
     const last = groups[groups.length - 1];
     if (last && last.author === msg.author) {
-      last.contents.push({ content: msg.content, sentAt: msg.sent_at });
+      last.contents.push({ id: msg.id, content: msg.content, sentAt: msg.sent_at });
     } else {
       groups.push({
+        id: msg.id,
         author: msg.author,
         sentAt: msg.sent_at,
-        contents: [{ content: msg.content, sentAt: msg.sent_at }],
+        contents: [{ id: msg.id, content: msg.content, sentAt: msg.sent_at }],
         isOwn,
       });
     }
@@ -90,9 +93,7 @@ function scrollToBottom() {
 }
 
 async function load() {
-  if (store.messagesFor(props.roomId).length === 0) {
-    await store.loadMessages(props.spaceId, props.roomId);
-  }
+  await store.loadMessages(props.spaceId, props.roomId);
   scrollToBottom();
 }
 
@@ -110,8 +111,8 @@ function formatTime(ms: number) {
   <ScrollArea data-message-scroll class="min-h-0 flex-1 bg-chat px-4">
     <div class="flex flex-col gap-4 py-4">
       <Message
-        v-for="(group, i) in grouped"
-        :key="`${group.author}-${group.sentAt}-${i}`"
+        v-for="group in grouped"
+        :key="group.id"
         :align="group.isOwn ? 'end' : 'start'"
         class="max-w-full"
       >
@@ -129,7 +130,7 @@ function formatTime(ms: number) {
           </div>
 
           <BubbleGroup>
-            <template v-for="item in group.contents" :key="`${group.author}:${item.sentAt}`">
+            <template v-for="item in group.contents" :key="item.id">
               <!-- ghost variant: no shadcn fill or rounding; its max-w-full needs the data-variant override -->
               <Bubble
                 v-if="'Text' in item.content"

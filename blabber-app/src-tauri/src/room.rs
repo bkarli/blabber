@@ -1,35 +1,11 @@
-use serde::Serialize;
+use blabber_core::room::MessageView;
+use blabber_core::space::RoomInfo;
 use tauri::State;
 use uuid::Uuid;
 use base64::{engine::general_purpose::STANDARD as base64_engine, Engine as _};
 
 use crate::{require_node, AppState};
 use crate::result_ext::ResultExt;
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct RoomInfo {
-    pub id: String,
-    pub name: String,
-}
-
-#[tauri::command]
-pub async fn list_rooms(
-    state: State<'_, AppState>,
-    space_id: Uuid,
-) -> Result<Vec<RoomInfo>, String> {
-    let node_guard = state.node.lock().await;
-    let space = require_node(&node_guard)?.space(space_id).stringify_err()?;
-
-    let rooms = space.rooms.lock().await;
-    Ok(rooms
-        .iter()
-        .map(|room| RoomInfo {
-            id: room.id.to_string(),
-            name: room.name.clone(),
-        })
-        .collect())
-}
 
 #[tauri::command]
 pub async fn create_room(
@@ -48,11 +24,7 @@ pub async fn create_room(
     let author = space.writable_author().stringify_err()?;
 
     let room = space.create_room(node, author, name).await.stringify_err()?;
-
-    Ok(RoomInfo {
-        id: room.id.to_string(),
-        name: room.name.clone(),
-    })
+    Ok(RoomInfo::from(&room))
 }
 
 #[tauri::command]
@@ -144,7 +116,7 @@ pub async fn list_messages(
     state: State<'_, AppState>,
     space_id: Uuid,
     room_id: Uuid,
-) -> Result<Vec<blabber_core::room::Message>, String> {
+) -> Result<Vec<MessageView>, String> {
     let node_guard = state.node.lock().await;
     let node = require_node(&node_guard)?;
     let room = node.space(space_id).stringify_err()?.room(room_id).await.stringify_err()?;

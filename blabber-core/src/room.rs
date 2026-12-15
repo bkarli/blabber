@@ -24,6 +24,13 @@ pub struct Message {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct MessageView {
+    pub id: Uuid,
+    #[serde(flatten)]
+    pub message: Message,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum MessageContent {
     Text { text: String },
     Image {
@@ -53,7 +60,7 @@ pub struct Room {
 
     pub messages: Doc,
     pub media: Doc,
-    pub cache: Arc<Mutex<Vec<Message>>>,
+    pub cache: Arc<Mutex<Vec<MessageView>>>,
     
     // None for blind relay
     sealed: Option<Sealed>,
@@ -220,15 +227,16 @@ impl Room {
         Ok(media.map(|(_,plaintext)| plaintext.to_vec()))
     }
 
-    /// decode message and return the decoded variant if the author matches
-    fn decode_verified(entry: &Entry, plaintext: &[u8]) -> Option<Message> {
+    /// decode message and return it with the id from its doc key if the author matches
+    fn decode_verified(entry: &Entry, plaintext: &[u8]) -> Option<MessageView> {
+        let id = std::str::from_utf8(entry.key()).ok()?.strip_prefix(MSG_PREFIX)?.parse().ok()?;
         let message: Message = postcard::from_bytes(plaintext).ok()?;
-        (message.author == entry.author().to_string()).then_some(message)
+        (message.author == entry.author().to_string()).then_some(MessageView { id, message })
     }
 
 
     /// returns all the messages in a specific room in no defined order.
-    pub async fn list_messages(&self) -> Result<Vec<Message>> {
+    pub async fn list_messages(&self) -> Result<Vec<MessageView>> {
         let Some(sealed) = &self.sealed else { return Ok(Vec::new()) };
         let entries = sealed.messages.get_all(MSG_PREFIX).await?;
         Ok(entries
@@ -243,7 +251,7 @@ impl Room {
     pub async fn get_exact_message(
         &self,
         doc_key: &str, 
-    ) -> Result<Option<Message>> {
+    ) -> Result<Option<MessageView>> {
         let Some(sealed) =  &self.sealed else { return Ok(None) };
         let found = sealed.messages.get_exact(doc_key).await?;
         Ok(found.and_then(|(entry,plaintext)| Self::decode_verified(&entry, &plaintext)))

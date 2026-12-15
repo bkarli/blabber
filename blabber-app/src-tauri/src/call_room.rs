@@ -1,15 +1,9 @@
 use tauri::State;
-use serde::Serialize;
 use blabber_core::call_rooms::CallState;
+use blabber_core::space::RoomInfo;
 use uuid::Uuid;
 use crate::{require_node, AppState};
 use crate::result_ext::ResultExt;
-
-#[derive(Serialize, Clone)]
-pub struct CallRoomInfo {
-    pub id: String,
-    pub name: String,
-}
 
 /// Creates a new call room in a space and publishes it for other members to discover.
 #[tauri::command]
@@ -17,7 +11,7 @@ pub async fn create_call_room(
     state: State<'_, AppState>,
     space_id: Uuid,
     name: String,
-) -> Result<CallRoomInfo, String> {
+) -> Result<RoomInfo, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Room name cannot be empty".to_string());
@@ -30,42 +24,7 @@ pub async fn create_call_room(
         .create_call_room(node, author, name)
         .await
         .stringify_err()?;
-    Ok(CallRoomInfo {
-        id: room.id.to_string(),
-        name: room.name.clone(),
-    })
-}
-
-/// Lists the call rooms known to a space.
-#[tauri::command]
-pub async fn list_call_rooms(
-    state: State<'_, AppState>,
-    space_id: Uuid,
-) -> Result<Vec<CallRoomInfo>, String> {
-    let node_guard = state.node.lock().await;
-    let space = require_node(&node_guard)?.space(space_id).stringify_err()?;
-    let call_rooms = space.call_rooms.lock().await;
-    Ok(call_rooms
-        .iter()
-        .map(|r| CallRoomInfo {
-            id: r.id.to_string(),
-            name: r.name.clone(),
-        })
-        .collect())
-}
-
-/// Lists the endpoint ids currently marked active in a call room's roster.
-#[tauri::command]
-pub async fn list_call_participants(
-    state: State<'_, AppState>,
-    space_id: Uuid,
-    room_id: Uuid,
-) -> Result<Vec<String>, String> {
-    let node_guard = state.node.lock().await;
-    let node = require_node(&node_guard)?;
-    let blobs = node.blobs.clone().ok_or("blobs not created yet")?;
-    let room = node.space(space_id).stringify_err()?.call_room(room_id).await.stringify_err()?;
-    room.list_active_members(blobs).await.stringify_err()
+    Ok(RoomInfo::from(&room))
 }
 
 #[tauri::command]
@@ -88,12 +47,6 @@ pub async fn leave_call_room(state: State<'_, AppState>) -> Result<(), String> {
         node.leave_call().await;
     }
     Ok(())
-}
-
-#[tauri::command]
-pub async fn current_call(state: State<'_, AppState>) -> Result<Option<CallState>, String> {
-    let node_guard = state.node.lock().await;
-    Ok(node_guard.as_ref().and_then(|node| node.current_call()))
 }
 
 #[tauri::command]

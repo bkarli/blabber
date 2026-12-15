@@ -3,7 +3,7 @@ use serde::Serialize;
 use crate::{require_node, AppState};
 use crate::result_ext::ResultExt;
 use blabber_core::invite::Invite;
-use blabber_core::presence::MemberView;
+use blabber_core::node::Snapshot;
 use blabber_core::space::Space;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -75,16 +75,6 @@ pub async fn get_relay_invite(
 }
 
 #[tauri::command]
-pub async fn list_servers(state: State<'_, AppState>) -> Result<Vec<SpaceInfo>, String> {
-    let node_guard = state.node.lock().await;
-    Ok(require_node(&node_guard)?
-        .spaces()
-        .iter()
-        .map(SpaceInfo::from)
-        .collect())
-}
-
-#[tauri::command]
 pub async fn join_space(
     state: State<'_, AppState>,
     ticket: String,
@@ -122,7 +112,7 @@ pub async fn leave_space(
 }
 
 #[tauri::command]
-pub async fn list_members(state: State<'_, AppState>, space_id: Uuid) -> Result<Vec<MemberView>, String> {
+pub async fn snapshot(state: State<'_, AppState>) -> Result<Snapshot, String> {
     let node_guard = state.node.lock().await;
-    require_node(&node_guard)?.members(space_id).await.stringify_err()
+    Ok(require_node(&node_guard)?.snapshot().await)
 }
