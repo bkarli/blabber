@@ -10,14 +10,13 @@ pub mod events;
 pub mod channel;
 
 #[cfg(feature = "audio")]
-#[path = "sound.rs"]
 pub mod sound;
+
 #[cfg(not(feature = "audio"))]
 #[path = "sound_stub.rs"]
 pub mod sound;
 
 #[cfg(feature = "audio")]
-#[path = "voice_codec.rs"]
 pub mod voice_codec;
 #[cfg(not(feature = "audio"))]
 #[path = "voice_codec_stub.rs"]
