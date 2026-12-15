@@ -11,6 +11,11 @@ pub enum AppEvent {
         room_id: Uuid,
         message: MessageView
     },
+    RoomUnreadChanged {
+        space_id: Uuid,
+        room_id: Uuid,
+        unread: bool,
+    },
     MemberChanged {
         space_id: Uuid,
         member: MemberView,

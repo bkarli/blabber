@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 
@@ -17,6 +18,7 @@ use crate::channel::MeshActiveCall;
 use crate::events::AppEvent;
 use crate::invite::{Invite, RelayInvite};
 use crate::presence::{classify_connection, MemberView, Presence};
+use crate::read_state::ReadState;
 use crate::registry::SpaceRegistry;
 use crate::space::{Space, SpaceSnapshot};
 use crate::storage::NodeStorage;
@@ -26,6 +28,7 @@ use crate::Identity;
 pub struct Snapshot {
     pub spaces: Vec<SpaceSnapshot>,
     pub call: Option<CallState>,
+    pub unread: Vec<Uuid>,
 }
 
 pub struct Node {
@@ -52,6 +55,8 @@ pub struct Node {
     current_call: StdMutex<Option<CurrentCall>>,
     presence: Presence,
     presence_task: Option<JoinHandle<()>>,
+    read: Arc<tokio::sync::Mutex<ReadState>>,
+    read_task: Option<JoinHandle<()>>,
 }
 
 struct CurrentCall {
@@ -80,6 +85,8 @@ impl Node {
             current_call: StdMutex::new(None),
             presence: Presence::new(local),
             presence_task: None,
+            read: Arc::default(),
+            read_task: None,
         }
     }
 
@@ -96,7 +103,52 @@ impl Node {
         for space in self.spaces() {
             spaces.push(space.snapshot(&self.presence).await);
         }
-        Snapshot { spaces, call: self.current_call() }
+        Snapshot { spaces, call: self.current_call(), unread: self.read.lock().await.unread() }
+    }
+
+    pub async fn set_active_room(&self, target: Option<(Uuid, Uuid)>) {
+        self.read.lock().await.set_active(target, &self.spaces, &self.events).await;
+    }
+
+    pub async fn start_read_tracking(&mut self) -> Result<()> {
+        if self.read_task.is_some() {
+            return Ok(());
+        }
+        let path = self.storage()?.read_state_path();
+        *self.read.lock().await = ReadState::load(path, self.local_storage_key()).await;
+        let mut rx = self.events.subscribe();
+        let read = self.read.clone();
+        let spaces = self.spaces.clone();
+        let events = self.events.clone();
+        self.read_task = Some(tokio::spawn(async move {
+            loop {
+                let mut touched = HashSet::new();
+                let mut lagged = false;
+                match rx.recv().await {
+                    Ok(event) => collect_message_room(event, &mut touched),
+                    Err(broadcast::error::RecvError::Lagged(_)) => lagged = true,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+                loop {
+                    match rx.try_recv() {
+                        Ok(event) => collect_message_room(event, &mut touched),
+                        Err(broadcast::error::TryRecvError::Lagged(_)) => lagged = true,
+                        Err(_) => break,
+                    }
+                }
+                if lagged {
+                    for space in spaces.list() {
+                        for room in space.rooms.lock().await.iter() {
+                            touched.insert((space.id(), room.id));
+                        }
+                    }
+                }
+                if !touched.is_empty() {
+                    read.lock().await.reconcile_rooms(touched, &spaces, &events).await;
+                }
+            }
+        }));
+        Ok(())
     }
 
     pub fn start_presence(&mut self) -> Result<()> {
@@ -323,6 +375,7 @@ impl Node {
             .remove(space_id)
             .with_context(|| format!("space {space_id} not found"))?;
         let _ = self.events.send(AppEvent::SpaceRemoved { space_id });
+        self.read.lock().await.remove_space(space_id).await;
 
         space.leave(space.writable_author()?).await?;
 
@@ -391,7 +444,7 @@ impl Node {
     }
 
     pub async fn shutdown(self) -> Result<()> {
-        if let Some(task) = &self.presence_task {
+        for task in [&self.presence_task, &self.read_task].into_iter().flatten() {
             task.abort();
         }
         self.leave_call().await;
@@ -419,6 +472,7 @@ impl Node {
         self.create_docs_engine().await?;
         self.create_router().await?;
         self.start_presence()?;
+        self.start_read_tracking().await?;
         Ok(())
     }
 
@@ -607,6 +661,12 @@ impl Node {
 }
 
 const PRESENCE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn collect_message_room(event: AppEvent, touched: &mut HashSet<(Uuid, Uuid)>) {
+    if let AppEvent::NewMessage { space_id, room_id, .. } = event {
+        touched.insert((space_id, room_id));
+    }
+}
 
 async fn refresh_connections(
     endpoint: &Endpoint,

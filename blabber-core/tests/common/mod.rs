@@ -34,6 +34,7 @@ pub async fn make_node(name: &str) -> Result<(Node, TempDir)> {
     node.create_docs_engine().await?;
     node.create_router().await?;
     node.start_presence()?;
+    node.start_read_tracking().await?;
     Ok((node, dir))
 }
 

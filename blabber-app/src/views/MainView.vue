@@ -25,7 +25,11 @@ const spaceListMin = SPACE_SIDEBAR_WIDTH * artPxSize();
 const spaceList = useResizableWidth('space-list', spaceListMin, spaceListMin, 320, 1);
 const sidebar = useResizableWidth('room-sidebar', 240, 160, 420, 1);
 
-watch(roomId, (id) => store.setActiveRoom(id ?? null), { immediate: true });
+watch(
+  [spaceId, roomId],
+  ([space, room]) => store.setActiveRoom(room ? space ?? null : null, room ?? null),
+  { immediate: true }
+);
 </script>
 
 <template>

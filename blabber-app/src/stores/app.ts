@@ -47,6 +47,7 @@ export interface Message {
 
 export type AppEvent =
   | { type: 'NewMessage'; space_id: string; room_id: string; message: Message }
+  | { type: 'RoomUnreadChanged'; space_id: string; room_id: string; unread: boolean }
   | { type: 'MemberChanged'; space_id: string; member: Member }
   | { type: 'MemberLeft'; space_id: string; author_id: string }
   | { type: 'NewRoom'; space_id: string; room_id: string; room_name: string }
@@ -75,6 +76,7 @@ export interface SpaceSnapshot {
 export interface Snapshot {
   spaces: SpaceSnapshot[];
   call: CallState | null;
+  unread: string[];
 }
 
 function nameOf(member: Member | undefined, id: string) {
@@ -88,7 +90,6 @@ export const useAppStore = defineStore('app', {
     channelsBySpace: {} as Record<string, RoomInfo[]>,
     membersBySpace: {} as Record<string, Member[]>,
     messagesByRoom: {} as Record<string, Message[]>,
-    activeRoomId: null as string | null,
     unreadRoomIds: {} as Record<string, boolean>,
     call: null as CallState | null,
     callViewMode: 'fullscreen' as 'fullscreen' | 'minimized',
@@ -172,12 +173,15 @@ export const useAppStore = defineStore('app', {
       this.membersBySpace = Object.fromEntries(snapshot.spaces.map((s) => [s.id, s.members]));
       this.participantsByRoom = Object.fromEntries(snapshot.spaces.flatMap((s) => Object.entries(s.participants)));
       this.call = snapshot.call;
+      this.unreadRoomIds = Object.fromEntries(snapshot.unread.map((id) => [id, true]));
     },
 
     dispatch(payload: AppEvent) {
       console.debug('[app-event]', payload);
       if (payload.type === 'NewMessage') {
         this.handleNewMessage(payload);
+      } else if (payload.type === 'RoomUnreadChanged') {
+        this.handleRoomUnreadChanged(payload);
       } else if (payload.type === 'MemberChanged') {
         this.handleMemberChanged(payload);
       } else if (payload.type === 'MemberLeft') {
@@ -223,26 +227,28 @@ export const useAppStore = defineStore('app', {
       }
     },
 
-    handleNewMessage({ space_id, room_id, message }: { space_id: string; room_id: string; message: Message }) {
+    handleNewMessage({ room_id, message }: { space_id: string; room_id: string; message: Message }) {
       const list = (this.messagesByRoom[room_id] ??= []);
       if (!list.some((m) => m.id === message.id)) {
         list.push(message);
         list.sort((a, b) => a.sent_at - b.sent_at);
-        // our own message already played 'message-send' from sendMessage() directly
-        if (!this.isMine(space_id, message.author)) {
-          useSoundEffectsStore().play('message-receive');
-          if (room_id !== this.activeRoomId) {
-            this.unreadRoomIds[room_id] = true;
-          }
-        }
       }
     },
 
-    /** Call when the user opens (or navigates away from) a room, so the unread dot tracks what's actually been seen. */
-    setActiveRoom(roomId: string | null) {
-      this.activeRoomId = roomId;
-      if (roomId) {
-        delete this.unreadRoomIds[roomId];
+    handleRoomUnreadChanged({ room_id, unread }: { space_id: string; room_id: string; unread: boolean }) {
+      if (!unread) {
+        delete this.unreadRoomIds[room_id];
+      } else if (!this.unreadRoomIds[room_id]) {
+        this.unreadRoomIds[room_id] = true;
+        useSoundEffectsStore().play('message-receive');
+      }
+    },
+
+    async setActiveRoom(spaceId: string | null, roomId: string | null) {
+      try {
+        await invoke<void>('set_active_room', { spaceId, roomId });
+      } catch (e) {
+        console.error('failed to set active room', e);
       }
     },
 

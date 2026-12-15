@@ -134,3 +134,14 @@ pub async fn my_endpoint_id(state: State<'_, AppState>) -> Result<String, String
 
     Ok(endpoint.id().to_string())
 }
+
+#[tauri::command]
+pub async fn set_active_room(
+    state: State<'_, AppState>,
+    space_id: Option<Uuid>,
+    room_id: Option<Uuid>,
+) -> Result<(), String> {
+    let node_guard = state.node.lock().await;
+    require_node(&node_guard)?.set_active_room(space_id.zip(room_id)).await;
+    Ok(())
+}
