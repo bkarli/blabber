@@ -114,9 +114,9 @@ impl ReadState {
         space_id: Uuid,
         room_id: Uuid,
         events: &broadcast::Sender<AppEvent>,
-    ) -> bool {
-        let Some(space) = spaces.find(space_id) else { return false };
-        let Ok(room) = space.room(room_id).await else { return false };
+    ) -> (bool, bool) {
+        let Some(space) = spaces.find(space_id) else { return (false, false) };
+        let Ok(room) = space.room(room_id).await else { return (false, false) };
         let me = space.author().map(|author| author.to_string());
         let count = room
             .cache
@@ -131,7 +131,7 @@ impl ReadState {
         if let Some(unread) = flip {
             let _ = events.send(AppEvent::RoomUnreadChanged { space_id, room_id, unread });
         }
-        changed
+        (changed, flip == Some(true))
     }
 
     pub(crate) async fn reconcile_rooms(
@@ -139,14 +139,18 @@ impl ReadState {
         rooms: impl IntoIterator<Item = (Uuid, Uuid)>,
         spaces: &SpaceRegistry,
         events: &broadcast::Sender<AppEvent>,
-    ) {
+    ) -> bool {
         let mut changed = false;
+        let mut turned_unread = false;
         for (space_id, room_id) in rooms {
-            changed |= self.reconcile(spaces, space_id, room_id, events).await;
+            let (room_changed, room_unread) = self.reconcile(spaces, space_id, room_id, events).await;
+            changed |= room_changed;
+            turned_unread |= room_unread;
         }
         if changed {
             self.save().await;
         }
+        turned_unread
     }
 
     pub(crate) async fn set_active(
@@ -157,11 +161,11 @@ impl ReadState {
     ) {
         let mut changed = false;
         if let Some((space_id, room_id)) = self.active {
-            changed |= self.reconcile(spaces, space_id, room_id, events).await;
+            changed |= self.reconcile(spaces, space_id, room_id, events).await.0;
         }
         self.active = target;
         if let Some((space_id, room_id)) = target {
-            changed |= self.reconcile(spaces, space_id, room_id, events).await;
+            changed |= self.reconcile(spaces, space_id, room_id, events).await.0;
         }
         if changed {
             self.save().await;

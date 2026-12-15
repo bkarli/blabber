@@ -8,6 +8,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use crate::sound::{MixSource, SoundHandler, VoiceHandle};
+use crate::sound_effects::{SoundEffect, SoundEffects};
 use crate::registry::SpaceRegistry;
 use crate::voice_codec::{VoiceDecoder, VoiceEncoder, FRAME_SAMPLES, SEQ_HEADER_LEN};
 
@@ -238,6 +239,7 @@ pub struct MeshVoiceChannel {
     room_id: Uuid,
     room_spaces: RoomSpaceMap,
     events: broadcast::Sender<crate::events::AppEvent>,
+    sfx: Arc<SoundEffects>,
 }
 
 impl MeshVoiceChannel {
@@ -247,6 +249,7 @@ impl MeshVoiceChannel {
         room_id: Uuid,
         room_spaces: RoomSpaceMap,
         events: broadcast::Sender<crate::events::AppEvent>,
+        sfx: Arc<SoundEffects>,
     ) -> Self {
         Self {
             connections: Arc::new(StdMutex::new(HashMap::new())),
@@ -255,6 +258,7 @@ impl MeshVoiceChannel {
             room_id,
             room_spaces,
             events,
+            sfx,
         }
     }
 
@@ -269,7 +273,7 @@ impl MeshVoiceChannel {
     }
 
     /// add a new peer to mesh and spawns background task that consumes the incoming audio from this peer.
-    pub fn add_peer(&self, peer_id: String, connection: Connection) {
+    pub fn add_peer(&self, peer_id: String, connection: Connection) -> bool {
         // create fresh jitter buffer for peer in map peer_buffers
         self.peer_buffers
             .lock()
@@ -282,6 +286,7 @@ impl MeshVoiceChannel {
             .lock()
             .unwrap()
             .insert(peer_id.clone(), connection.clone());
+        let is_new = previous.is_none();
         if let Some(old) = previous {
             old.close(0u32.into(), b"superseded by a newer connection to the same peer");
         }
@@ -328,6 +333,7 @@ impl MeshVoiceChannel {
             // when loop exits, a newer connection might already exist. Check for a race below.
             let left = mesh_channel.remove_peer_if_current(&peer_id_for_task, stable_id);
             if left {
+                mesh_channel.sfx.cue(SoundEffect::CallLeave);
                 let space_id = space_id_for_room(&mesh_channel.room_spaces, mesh_channel.room_id);
                 if let Some(space_id) = space_id {
                     let _ = mesh_channel.events.send(crate::events::AppEvent::CallParticipantLeft {
@@ -338,6 +344,7 @@ impl MeshVoiceChannel {
                 }
             }
         });
+        is_new
     }
 
     /// remove a peer from the active mesh voice call on this clients side.
@@ -559,7 +566,9 @@ impl ProtocolHandler for CallRoomProtocol {
             (Some(mesh_channel), Some(space_id)) => {
                 send.write_all(&[1u8]).await.map_err(std::io::Error::other)?;
                 send.finish().map_err(std::io::Error::other)?;
-                mesh_channel.add_peer(remote_id.clone(), connection);
+                if mesh_channel.add_peer(remote_id.clone(), connection) {
+                    mesh_channel.sfx.cue(SoundEffect::CallJoin);
+                }
 
                 let _ = self.events.send(crate::events::AppEvent::NewCallParticipant {
                     space_id,

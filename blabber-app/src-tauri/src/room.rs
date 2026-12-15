@@ -37,17 +37,8 @@ pub async fn send_message(
     room_id: Uuid,
     content: String,
 ) -> Result<(), String> {
-    let content = content.trim();
-    if content.is_empty() {
-        return Err("Message cannot be empty".to_string());
-    }
-
     let node_guard = state.node.lock().await;
-    let space = require_node(&node_guard)?.space(space_id).stringify_err()?;
-    let author = space.writable_author().stringify_err()?;
-    let room = space.room(room_id).await.stringify_err()?;
-
-    room.send_message(author, content).await.stringify_err()
+    require_node(&node_guard)?.send_message(space_id, room_id, &content).await.stringify_err()
 }
 
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
@@ -91,11 +82,7 @@ pub async fn send_image(
     let (filename, mime) = file_meta(&path, "image");
 
     let node_guard = state.node.lock().await;
-    let space = require_node(&node_guard)?.space(space_id).stringify_err()?;
-    let author = space.writable_author().stringify_err()?;
-    let room = space.room(room_id).await.stringify_err()?;
-
-    room.send_image(author, filename, mime, data).await.stringify_err()?;
+    require_node(&node_guard)?.send_image(space_id, room_id, filename, mime, data).await.stringify_err()?;
     Ok(true)
 }
 
@@ -111,11 +98,7 @@ pub async fn send_file(
     let (filename, mime) = file_meta(&path, "file");
 
     let node_guard = state.node.lock().await;
-    let space = require_node(&node_guard)?.space(space_id).stringify_err()?;
-    let author = space.writable_author().stringify_err()?;
-    let room = space.room(room_id).await.stringify_err()?;
-
-    room.send_file(author, filename, mime, data).await.stringify_err()?;
+    require_node(&node_guard)?.send_file(space_id, room_id, filename, mime, data).await.stringify_err()?;
     Ok(true)
 }
 

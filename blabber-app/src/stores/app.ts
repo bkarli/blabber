@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
-import { useSoundEffectsStore } from '@/stores/soundEffects';
 
 // unlisten for the current session's 'app-event' listener. A handle, not UI
 // state, so it lives outside the store state that $reset() wipes.
@@ -227,10 +226,7 @@ export const useAppStore = defineStore('app', {
       }
     },
 
-    handleCallParticipantLeft({ space_id, room_id, endpoint_id }: { space_id: string; room_id: string; endpoint_id: string }) {
-      if (room_id === this.call?.room_id && !this.memberByEndpoint(space_id, endpoint_id)?.is_me) {
-        useSoundEffectsStore().play('call-leave');
-      }
+    handleCallParticipantLeft({ room_id, endpoint_id }: { space_id: string; room_id: string; endpoint_id: string }) {
       if (this.participantsByRoom[room_id]) {
         this.participantsByRoom[room_id] = this.participantsByRoom[room_id].filter((id) => id !== endpoint_id);
       }
@@ -247,9 +243,8 @@ export const useAppStore = defineStore('app', {
     handleRoomUnreadChanged({ room_id, unread }: { space_id: string; room_id: string; unread: boolean }) {
       if (!unread) {
         delete this.unreadRoomIds[room_id];
-      } else if (!this.unreadRoomIds[room_id]) {
+      } else {
         this.unreadRoomIds[room_id] = true;
-        useSoundEffectsStore().play('message-receive');
       }
     },
 
@@ -360,19 +355,14 @@ export const useAppStore = defineStore('app', {
 
     async sendMessage(spaceId: string, roomId: string, content: string) {
       await invoke<void>('send_message', { spaceId, roomId, content });
-      useSoundEffectsStore().play('message-send');
     },
 
     async sendImage(spaceId: string, roomId: string) {
-      if (await invoke<boolean>('send_image', { spaceId, roomId })) {
-        useSoundEffectsStore().play('message-send');
-      }
+      await invoke<boolean>('send_image', { spaceId, roomId });
     },
 
     async sendFile(spaceId: string, roomId: string) {
-      if (await invoke<boolean>('send_file', { spaceId, roomId })) {
-        useSoundEffectsStore().play('message-send');
-      }
+      await invoke<boolean>('send_file', { spaceId, roomId });
     },
 
     async getMedia(spaceId: string, roomId: string, mediaKey: string) {
@@ -390,13 +380,11 @@ export const useAppStore = defineStore('app', {
       }
       this.call = await invoke<CallState>('join_call_room', { spaceId, roomId });
       this.callViewMode = 'fullscreen';
-      useSoundEffectsStore().play('call-join');
     },
 
     async leaveCallRoom() {
       await invoke<void>('leave_call_room');
       this.call = null;
-      useSoundEffectsStore().play('call-leave');
     },
 
     /** Drops all session state (call state included) on logout, so the next identity's init() starts fresh. */
@@ -418,7 +406,6 @@ export const useAppStore = defineStore('app', {
 
     async setMuted(muted: boolean) {
       this.call = await invoke<CallState | null>('set_muted', { muted });
-      useSoundEffectsStore().play(muted ? 'mute' : 'unmute');
     },
   },
 });

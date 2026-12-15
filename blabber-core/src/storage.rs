@@ -11,6 +11,7 @@ const SPACES_DIR: &str = "spaces";
 const META_DIR: &str = "meta";
 const INVITE_FILE: &str = "invite.txt";
 const READ_STATE_FILE: &str = "read.bin";
+const SOUND_EFFECTS_FILE: &str = "sound_effects.bin";
 
 /// invite read from disk, still encrypted.
 #[derive(Debug)]
@@ -64,6 +65,10 @@ impl NodeStorage {
 
     pub fn read_state_path(&self) -> PathBuf {
         self.spaces_dir.join(READ_STATE_FILE)
+    }
+
+    pub fn sound_effects_path(&self) -> PathBuf {
+        self.spaces_dir.join(SOUND_EFFECTS_FILE)
     }
 
     pub fn invite_path(&self, space_id: Uuid) -> PathBuf {

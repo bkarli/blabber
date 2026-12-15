@@ -14,7 +14,7 @@ use login::{create_identity, list_identities, login, logout, delete_identity};
 use room::{create_room, send_message, list_messages, send_image, my_endpoint_id, send_file, get_media, save_media, set_active_room};
 use space::{create_server, snapshot, get_invite, get_relay_invite, join_space, leave_space};
 use call_room::{create_call_room, join_call_room, leave_call_room, set_muted};
-use audio::{list_audio_devices, set_input_device, set_output_device, play_sound_effect};
+use audio::{list_audio_devices, set_input_device, set_output_device, play_sound_effect, sound_effects, set_sound_effect_enabled};
 
 #[derive(Default)]
 pub struct AppState {
@@ -63,6 +63,8 @@ pub fn run() {
             set_input_device,
             set_output_device,
             play_sound_effect,
+            sound_effects,
+            set_sound_effect_enabled,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

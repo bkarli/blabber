@@ -1,13 +1,11 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue';
 import { isPressable, type FrameName } from '@/lib/pixel-ui';
-import type { SoundEffectId } from '@/lib/soundEffects';
-import { useSoundEffectsStore } from '@/stores/soundEffects';
+import { api, type SoundEffect } from '@/lib/tauri';
 
-export type PressSound = SoundEffectId | false | 'auto';
+export type PressSound = SoundEffect | false | 'auto';
 
 
 export function usePressSound(frame: MaybeRefOrGetter<FrameName>, sound: MaybeRefOrGetter<PressSound> = 'auto') {
-  const soundEffects = useSoundEffectsStore();
   const resolved = computed(() => {
     const s = toValue(sound);
     return s === 'auto' ? (isPressable(toValue(frame)) ? 'click' : false) : s;
@@ -21,6 +19,6 @@ export function usePressSound(frame: MaybeRefOrGetter<FrameName>, sound: MaybeRe
     const el = event.currentTarget as HTMLElement | null;
     if (el && (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true')) return;
     if (el?.getAttribute('data-state') === 'active') return;
-    soundEffects.play(id);
+    api.playSoundEffect(id).catch(() => {});
   };
 }

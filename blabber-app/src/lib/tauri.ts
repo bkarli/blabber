@@ -12,6 +12,21 @@ export interface AudioDevicesResponse {
   selected_output: string | null;
 }
 
+export type SoundEffect =
+  | 'message-send'
+  | 'message-receive'
+  | 'call-join'
+  | 'call-leave'
+  | 'mute'
+  | 'unmute'
+  | 'click'
+  | 'test';
+
+export interface SoundEffectSetting {
+  effect: SoundEffect;
+  enabled: boolean;
+}
+
 export const api = {
   createIdentity: (displayName: string, password: string) =>
     invoke<string>('create_identity', { displayName, password }),
@@ -24,5 +39,8 @@ export const api = {
   listAudioDevices: () => invoke<AudioDevicesResponse>('list_audio_devices'),
   setInputDevice: (deviceName: string | null) => invoke<void>('set_input_device', { deviceName }),
   setOutputDevice: (deviceName: string | null) => invoke<void>('set_output_device', { deviceName }),
-  playSoundEffect: (name: string) => invoke<void>('play_sound_effect', { name }),
+  playSoundEffect: (effect: SoundEffect) => invoke<void>('play_sound_effect', { effect }),
+  soundEffects: () => invoke<SoundEffectSetting[]>('sound_effects'),
+  setSoundEffectEnabled: (effect: SoundEffect, enabled: boolean) =>
+    invoke<SoundEffectSetting[]>('set_sound_effect_enabled', { effect, enabled }),
 };

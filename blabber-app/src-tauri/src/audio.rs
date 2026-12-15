@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use blabber_core::sound::AudioDeviceInfo;
+use blabber_core::sound_effects::{SoundEffect, SoundEffectSetting};
 use crate::{require_node, AppState};
 use crate::result_ext::ResultExt;
 
@@ -94,16 +95,24 @@ pub async fn set_output_device(
     save_audio_settings(&app, &settings)
 }
 
-/// Plays a bundled sound effect by name. See assets/*.mp3
 #[tauri::command]
-pub async fn play_sound_effect(app: AppHandle, state: State<'_, AppState>, name: String) -> Result<(), String> {
+pub async fn play_sound_effect(state: State<'_, AppState>, effect: SoundEffect) -> Result<(), String> {
     let node_guard = state.node.lock().await;
-    let node = require_node(&node_guard)?;
+    require_node(&node_guard)?.sound_effects().play(effect).stringify_err()
+}
 
-    let resource_dir = app.path().resource_dir().stringify_err()?;
-    let sound_path = resource_dir.join("assets/sounds").join(format!("{name}.mp3"));
+#[tauri::command]
+pub async fn sound_effects(state: State<'_, AppState>) -> Result<Vec<SoundEffectSetting>, String> {
+    let node_guard = state.node.lock().await;
+    Ok(require_node(&node_guard)?.sound_effects().list())
+}
 
-    node.sound
-        .play_sound_effect(&name, || fs::read(&sound_path).map_err(Into::into))
-        .stringify_err()
+#[tauri::command]
+pub async fn set_sound_effect_enabled(
+    state: State<'_, AppState>,
+    effect: SoundEffect,
+    enabled: bool,
+) -> Result<Vec<SoundEffectSetting>, String> {
+    let node_guard = state.node.lock().await;
+    require_node(&node_guard)?.sound_effects().set(effect, enabled).stringify_err()
 }

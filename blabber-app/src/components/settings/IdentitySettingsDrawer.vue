@@ -13,13 +13,21 @@ import { Separator } from '@/components/ui/separator';
 import PxButton from '@/components/pixel/PxButton.vue';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { api, type AudioDeviceInfo } from '@/lib/tauri';
+import { api, type AudioDeviceInfo, type SoundEffect, type SoundEffectSetting } from '@/lib/tauri';
 import { useAuthStore } from '@/stores/auth';
-import { useSoundEffectsStore } from '@/stores/soundEffects';
-import type { SoundEffectId } from '@/lib/soundEffects';
 import PxIcon from '@/components/pixel/PxIcon.vue';
 
-const soundEffects = useSoundEffectsStore();
+const SOUND_EFFECT_LABELS: Record<Exclude<SoundEffect, 'test'>, string> = {
+  'message-send': 'Sending a message',
+  'message-receive': 'Receiving a message',
+  'call-join': 'Joining a voice channel',
+  'call-leave': 'Leaving a voice channel',
+  mute: 'Muting your mic',
+  unmute: 'Unmuting your mic',
+  click: 'play button sound',
+};
+
+const soundEffects = ref<SoundEffectSetting[]>([]);
 const soundEffectsOpen = ref(false);
 
 const open = defineModel<boolean>('open', { default: false });
@@ -74,10 +82,27 @@ async function loadAudioDevices() {
   suppressDeviceWatch = false;
 }
 
+async function loadSoundEffects() {
+  try {
+    soundEffects.value = await api.soundEffects();
+  } catch (e) {
+    audioError.value = 'Failed to load sound effects.';
+  }
+}
+
+async function setSoundEffectEnabled(effect: SoundEffect, enabled: boolean) {
+  try {
+    soundEffects.value = await api.setSoundEffectEnabled(effect, enabled);
+  } catch (e) {
+    audioError.value = 'Failed to change sound effect.';
+  }
+}
+
 watch(open, (isOpen) => {
   if (isOpen) {
     loadEndpointId();
     loadAudioDevices();
+    loadSoundEffects();
   }
 });
 
@@ -213,15 +238,15 @@ async function handleLogout(){
           </CollapsibleTrigger>
           <CollapsibleContent class="space-y-3 pt-3">
             <div
-              v-for="effect in soundEffects.effects"
-              :key="effect.id"
+              v-for="setting in soundEffects"
+              :key="setting.effect"
               class="flex items-center justify-between gap-4"
             >
-              <Label :for="`sfx-${effect.id}`">{{ effect.label }}</Label>
+              <Label :for="`sfx-${setting.effect}`">{{ SOUND_EFFECT_LABELS[setting.effect as Exclude<SoundEffect, 'test'>] }}</Label>
               <Checkbox
-                :id="`sfx-${effect.id}`"
-                :model-value="effect.enabled"
-                @update:model-value="(value) => soundEffects.setEnabled(effect.id as SoundEffectId, value === true)"
+                :id="`sfx-${setting.effect}`"
+                :model-value="setting.enabled"
+                @update:model-value="(value) => setSoundEffectEnabled(setting.effect, value === true)"
               />
             </div>
           </CollapsibleContent>

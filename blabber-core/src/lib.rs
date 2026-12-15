@@ -29,6 +29,7 @@ pub mod storage;
 pub mod registry;
 pub mod presence;
 mod read_state;
+pub mod sound_effects;
 
 pub use identity::Identity;
 pub use node::Node;

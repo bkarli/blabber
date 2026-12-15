@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use iroh::{protocol::Router, Endpoint, SecretKey, Watcher, endpoint::{presets, RelayStatus}};
 use iroh_blobs::store::fs::FsStore;
 use iroh_blobs::{ALPN as BLOBS_ALPN, BlobsProtocol};
@@ -20,6 +20,8 @@ use crate::invite::{Invite, RelayInvite};
 use crate::presence::{classify_connection, MemberView, Presence};
 use crate::read_state::ReadState;
 use crate::registry::SpaceRegistry;
+use crate::room::Room;
+use crate::sound_effects::{SoundEffect, SoundEffects};
 use crate::space::{Space, SpaceSnapshot};
 use crate::storage::NodeStorage;
 use crate::Identity;
@@ -53,6 +55,7 @@ pub struct Node {
     /// shared audio engine: owns device selection and mixes call audio and
     /// sound effects into one output stream
     pub sound: Arc<crate::sound::SoundHandler>,
+    sfx: Arc<SoundEffects>,
     current_call: StdMutex<Option<CurrentCall>>,
     presence: Presence,
     presence_task: Option<JoinHandle<()>>,
@@ -70,6 +73,7 @@ impl Node {
     pub fn new(identity: Identity) -> Self {
         let (events, _) = broadcast::channel(256);
         let local = SecretKey::from_bytes(identity.secret.as_bytes()).public();
+        let sound = Arc::new(crate::sound::SoundHandler::new());
         Self {
             identity,
             storage: None,
@@ -82,7 +86,8 @@ impl Node {
             spaces: SpaceRegistry::default(),
             active_call_rooms: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             room_spaces: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-            sound: Arc::new(crate::sound::SoundHandler::new()),
+            sfx: Arc::new(SoundEffects::new(sound.clone())),
+            sound,
             current_call: StdMutex::new(None),
             presence: Presence::new(local),
             presence_task: None,
@@ -93,6 +98,10 @@ impl Node {
 
     pub fn presence(&self) -> &Presence {
         &self.presence
+    }
+
+    pub fn sound_effects(&self) -> &SoundEffects {
+        &self.sfx
     }
 
     pub async fn members(&self, space_id: Uuid) -> Result<Vec<MemberView>> {
@@ -126,6 +135,7 @@ impl Node {
         let read = self.read.clone();
         let spaces = self.spaces.clone();
         let events = self.events.clone();
+        let sfx = self.sfx.clone();
         self.read_task = Some(tokio::spawn(async move {
             loop {
                 let mut touched = HashSet::new();
@@ -149,8 +159,8 @@ impl Node {
                         }
                     }
                 }
-                if !touched.is_empty() {
-                    read.lock().await.reconcile_rooms(touched, &spaces, &events).await;
+                if !touched.is_empty() && read.lock().await.reconcile_rooms(touched, &spaces, &events).await {
+                    sfx.cue(SoundEffect::MessageReceive);
                 }
             }
         }));
@@ -183,7 +193,9 @@ impl Node {
     /// Points this node at its state under `data_dir`. Has to run
     /// before the blob store and docs engine are created.
     pub fn open_storage(&mut self, data_dir: impl AsRef<Path>) -> Result<()> {
-        self.storage = Some(NodeStorage::new(data_dir, &self.identity.display_name)?);
+        let storage = NodeStorage::new(data_dir, &self.identity.display_name)?;
+        self.sfx = Arc::new(SoundEffects::load(self.sound.clone(), storage.sound_effects_path()));
+        self.storage = Some(storage);
         Ok(())
     }
     
@@ -458,7 +470,7 @@ impl Node {
         for task in [&self.presence_task, &self.read_task].into_iter().flatten() {
             task.abort();
         }
-        self.leave_call().await;
+        self.end_call().await;
         if let Some(router) = self.router {
             router
                 .shutdown()
@@ -519,6 +531,7 @@ impl Node {
             room_id,
             self.room_spaces.clone(),
             self.events.clone(),
+            self.sfx.clone(),
         );
         self.active_call_rooms
             .lock()
@@ -639,22 +652,30 @@ impl Node {
         }
 
         let room = self.space(space_id)?.call_room(room_id).await?;
-        self.leave_call().await;
+        self.end_call().await;
 
         let (call, _) = self.join_call_room(space_id, &room).await?;
         *self.current_call.lock().unwrap() = Some(CurrentCall { space_id, room_id, call });
         self.emit_call_state();
+        self.sfx.cue(SoundEffect::CallJoin);
         Ok(CallState { space_id, room_id, muted: self.sound.is_muted() })
     }
 
     pub async fn leave_call(&self) {
+        if self.end_call().await {
+            self.sfx.cue(SoundEffect::CallLeave);
+        }
+    }
+
+    async fn end_call(&self) -> bool {
         let Some(current) = self.current_call.lock().unwrap().take() else {
-            return;
+            return false;
         };
         if let Err(e) = self.leave_call_room(current.room_id, current.call).await {
             eprintln!("failed to publish call departure for room {}: {e:#}", current.room_id);
         }
         self.emit_call_state();
+        true
     }
 
     pub fn set_muted(&self, muted: bool) -> Option<CallState> {
@@ -662,8 +683,54 @@ impl Node {
         let call = self.current_call();
         if call.is_some() {
             self.emit_call_state();
+            self.sfx.cue(if muted { SoundEffect::Mute } else { SoundEffect::Unmute });
         }
         call
+    }
+
+    pub async fn send_message(&self, space_id: Uuid, room_id: Uuid, content: &str) -> Result<()> {
+        let content = content.trim();
+        if content.is_empty() {
+            bail!("Message cannot be empty");
+        }
+        let (room, author) = self.writable_room(space_id, room_id).await?;
+        room.send_message(author, content).await?;
+        self.sfx.cue(SoundEffect::MessageSend);
+        Ok(())
+    }
+
+    pub async fn send_image(
+        &self,
+        space_id: Uuid,
+        room_id: Uuid,
+        filename: String,
+        mime: String,
+        data: Vec<u8>,
+    ) -> Result<()> {
+        let (room, author) = self.writable_room(space_id, room_id).await?;
+        room.send_image(author, filename, mime, data).await?;
+        self.sfx.cue(SoundEffect::MessageSend);
+        Ok(())
+    }
+
+    pub async fn send_file(
+        &self,
+        space_id: Uuid,
+        room_id: Uuid,
+        filename: String,
+        mime: String,
+        data: Vec<u8>,
+    ) -> Result<()> {
+        let (room, author) = self.writable_room(space_id, room_id).await?;
+        room.send_file(author, filename, mime, data).await?;
+        self.sfx.cue(SoundEffect::MessageSend);
+        Ok(())
+    }
+
+    async fn writable_room(&self, space_id: Uuid, room_id: Uuid) -> Result<(Room, AuthorId)> {
+        let space = self.space(space_id)?;
+        let author = space.writable_author()?;
+        Ok((space.room(room_id).await?, author))
     }
 
     fn emit_call_state(&self) {
