@@ -402,6 +402,6 @@ extension Error {
 }
 
 // SwiftUI list identity for the generated FFI records.
-extension SpaceInfoFfi: @retroactive Identifiable {}
-extension RoomInfoFfi: @retroactive Identifiable {}
-extension MessageViewFfi: @retroactive Identifiable {}
+extension SpaceInfoFfi: Identifiable {}
+extension RoomInfoFfi: Identifiable {}
+extension MessageViewFfi: Identifiable {}

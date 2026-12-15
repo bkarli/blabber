@@ -35,8 +35,15 @@ final class VoiceEngine {
 
     private func configureAndRun() throws {
         let session = AVAudioSession.sharedInstance()
+        // `.allowBluetooth` was renamed `.allowBluetoothHFP` in the iOS 26 SDK
+        // (Xcode 26 / Swift 6.2); keep building on older Xcode too.
+        #if compiler(>=6.2)
+        let bluetooth: AVAudioSession.CategoryOptions = .allowBluetoothHFP
+        #else
+        let bluetooth: AVAudioSession.CategoryOptions = .allowBluetooth
+        #endif
         try session.setCategory(.playAndRecord, mode: .voiceChat,
-                                options: [.allowBluetooth, .defaultToSpeaker])
+                                options: [bluetooth, .defaultToSpeaker])
         try session.setActive(true)
 
         let input = engine.inputNode
