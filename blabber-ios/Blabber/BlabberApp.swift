@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct BlabberApp: App {
     @StateObject private var service: BlabberService
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         // Construct first (handling the throw), then hand the value to StateObject,
@@ -21,6 +22,12 @@ struct BlabberApp: App {
             RootView()
                 .environmentObject(service)
                 .preferredColorScheme(.dark) // the pixel sprites only exist in dark colors
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background && service.backgroundChecksEnabled { BackgroundRefresh.schedule() }
+        }
+        .backgroundTask(.appRefresh(BackgroundRefresh.taskId)) { [service] in
+            await service.backgroundRefresh()
         }
     }
 }

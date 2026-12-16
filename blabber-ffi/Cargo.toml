@@ -11,6 +11,9 @@ name = "blabber_ffi"
 # lib (rlib): lets the uniffi-bindgen binary in this crate link against us.
 crate-type = ["lib", "staticlib", "cdylib"]
 
+[features]
+ios-voice = ["blabber-core/ios-voice"]
+
 [[bin]]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
@@ -34,3 +37,6 @@ blabber-core = { path = "../blabber-core", default-features = false, features = 
 
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 blabber-core = { path = "../blabber-core", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"

@@ -7,6 +7,8 @@
       <sourceFolder url="file://$MODULE_DIR$/blabber-app/src-tauri/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/blabber-core/tests" isTestSource="true" />
       <sourceFolder url="file://$MODULE_DIR$/blabber-root/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/blabber-ffi/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/blabber-ffi/tests" isTestSource="true" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

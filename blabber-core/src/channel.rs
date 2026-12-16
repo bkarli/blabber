@@ -1,11 +1,18 @@
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler};
+use iroh::{Endpoint, EndpointAddr, EndpointId};
+use iroh_blobs::store::fs::FsStore;
 use tokio::sync::broadcast;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::{Instant, MissedTickBehavior};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use uuid::Uuid;
+
+use crate::call_rooms::CallRoom;
 
 use crate::sound::{MixSource, SoundHandler, VoiceHandle};
 use crate::sound_effects::{SoundEffect, SoundEffects};
@@ -19,6 +26,14 @@ pub const CALL_ROOM_ALPN: &[u8] = b"blabber/callroom/1";
 /// before being rejected.
 const MEMBER_SYNC_GRACE: Duration = Duration::from_secs(3);
 const MEMBER_SYNC_POLL: Duration = Duration::from_millis(100);
+
+/// How long dialing one call peer may take, handshake included.
+pub(crate) const CALL_DIAL_TIMEOUT: Duration = Duration::from_secs(8);
+/// How often a call compares its connections with call log.
+const RECONCILE_INTERVAL: Duration = Duration::from_secs(2);
+/// Wait before redialing a peer that failed, doubled per failure up to max.
+const REDIAL_BACKOFF_MIN: Duration = Duration::from_secs(3);
+const REDIAL_BACKOFF_MAX: Duration = Duration::from_secs(30);
 
 /// Per-peer jitter buffer bounds, in wire samples. Audio can arrive
 /// faster than it's played. Once a buffer exceeds the max it's trimmed back to
@@ -230,10 +245,23 @@ fn space_id_for_room(room_spaces: &RoomSpaceMap, room_id: Uuid) -> Option<Uuid> 
     room_spaces.lock().unwrap().get(&room_id).copied()
 }
 
+/// What add_peer did with a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddPeer {
+    /// first connection to this peer
+    New,
+    /// took the place of an older connection to the same peer
+    Replaced,
+    /// the call already ended, the connection was closed
+    Refused,
+}
+
 ///
 #[derive(Clone)]
 pub struct MeshVoiceChannel {
     connections: Arc<StdMutex<HashMap<String, Connection>>>,
+    /// set by close_all, only changed while holding the connections lock
+    closed: Arc<AtomicBool>,
     peer_buffers: Arc<StdMutex<HashMap<String, PeerBuffer>>>,
     handle: tokio::runtime::Handle,
     room_id: Uuid,
@@ -253,6 +281,7 @@ impl MeshVoiceChannel {
     ) -> Self {
         Self {
             connections: Arc::new(StdMutex::new(HashMap::new())),
+            closed: Arc::new(AtomicBool::new(false)),
             peer_buffers: Arc::new(StdMutex::new(HashMap::new())),
             handle,
             room_id,
@@ -273,20 +302,23 @@ impl MeshVoiceChannel {
     }
 
     /// add a new peer to mesh and spawns background task that consumes the incoming audio from this peer.
-    pub fn add_peer(&self, peer_id: String, connection: Connection) -> bool {
-        // create fresh jitter buffer for peer in map peer_buffers
-        self.peer_buffers
-            .lock()
-            .unwrap()
-            .insert(peer_id.clone(), PeerBuffer::default());
-
-        //connection is registered under peer_id. Checks for old connections under this id and replaces them.
-        let previous = self
-            .connections
-            .lock()
-            .unwrap()
-            .insert(peer_id.clone(), connection.clone());
-        let is_new = previous.is_none();
+    pub fn add_peer(&self, peer_id: String, connection: Connection) -> AddPeer {
+        //connection is registered under peer_id. Checks for older connections under this id and replaces them.
+        let previous = {
+            let mut connections = self.connections.lock().unwrap();
+            if self.closed.load(Ordering::Relaxed) {
+                drop(connections);
+                connection.close(0u32.into(), b"call ended");
+                return AddPeer::Refused;
+            }
+            // create fresh jitter buffer for peer in map peer_buffers
+            self.peer_buffers
+                .lock()
+                .unwrap()
+                .insert(peer_id.clone(), PeerBuffer::default());
+            connections.insert(peer_id.clone(), connection.clone())
+        };
+        let added = if previous.is_some() { AddPeer::Replaced } else { AddPeer::New };
         if let Some(old) = previous {
             old.close(0u32.into(), b"superseded by a newer connection to the same peer");
         }
@@ -344,7 +376,25 @@ impl MeshVoiceChannel {
                 }
             }
         });
-        is_new
+        added
+    }
+
+    /// A remote peer joined thid side of the mesh: play the join sound and
+    /// report.
+    pub(crate) fn peer_connected(&self, peer_id: String) {
+        self.sfx.cue(SoundEffect::CallJoin);
+        if let Some(space_id) = space_id_for_room(&self.room_spaces, self.room_id) {
+            let _ = self.events.send(crate::events::AppEvent::NewCallParticipant {
+                space_id,
+                room_id: self.room_id,
+                endpoint_id: peer_id,
+            });
+        }
+    }
+
+    /// True once the call ended
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
     }
 
     /// remove a peer from the active mesh voice call on this clients side.
@@ -368,7 +418,11 @@ impl MeshVoiceChannel {
     /// Closes every peer connection and clears local state. Called when a
     /// call ends, so connections are torn down immediately.
     pub(crate) fn close_all(&self) {
-        let connections = std::mem::take(&mut *self.connections.lock().unwrap());
+        let connections = {
+            let mut connections = self.connections.lock().unwrap();
+            self.closed.store(true, Ordering::Relaxed);
+            std::mem::take(&mut *connections)
+        };
         self.peer_buffers.lock().unwrap().clear();
         for connection in connections.into_values() {
             connection.close(0u32.into(), b"call ended");
@@ -549,8 +603,7 @@ pub type ActiveCallRooms = Arc<StdMutex<HashMap<Uuid, MeshVoiceChannel>>>;
 pub struct CallRoomProtocol {
     // shared node state
     active_rooms: ActiveCallRooms, //check if in the room that is being dialed for
-    room_spaces: RoomSpaceMap, //to resolve room_id into space_id to correclty create the resulting event.
-    events: broadcast::Sender<crate::events::AppEvent>, // for publishing newcallparticipant event
+    room_spaces: RoomSpaceMap, //to resolve room_id into the space whose members may dial
     spaces: SpaceRegistry, // node's spaces, to check the dialer is a member
 }
 
@@ -558,10 +611,9 @@ impl CallRoomProtocol {
     pub fn new(
         active_rooms: ActiveCallRooms,
         room_spaces: RoomSpaceMap,
-        events: broadcast::Sender<crate::events::AppEvent>,
         spaces: SpaceRegistry,
     ) -> Self {
-        Self { active_rooms, room_spaces, events, spaces }
+        Self { active_rooms, room_spaces, spaces }
     }
 
     /// True if endpoint_id belongs to a (non-relay) member of the space.
@@ -634,18 +686,14 @@ impl ProtocolHandler for CallRoomProtocol {
 
         // responds according to membership of room (ack[0] 1 byte for accept)
         match (channel_opt, authorized) {
-            (Some(mesh_channel), Some(space_id)) => {
-                send.write_all(&[1u8]).await.map_err(std::io::Error::other)?;
+            (Some(mesh_channel), Some(_)) => {
+                let added = mesh_channel.add_peer(remote_id.clone(), connection);
+                let ack = if added == AddPeer::Refused { 0u8 } else { 1u8 };
+                send.write_all(&[ack]).await.map_err(std::io::Error::other)?;
                 send.finish().map_err(std::io::Error::other)?;
-                if mesh_channel.add_peer(remote_id.clone(), connection) {
-                    mesh_channel.sfx.cue(SoundEffect::CallJoin);
+                if added == AddPeer::New {
+                    mesh_channel.peer_connected(remote_id);
                 }
-
-                let _ = self.events.send(crate::events::AppEvent::NewCallParticipant {
-                    space_id,
-                    room_id,
-                    endpoint_id: remote_id,
-                });
             }
             // not in this room, or the dialer isnt a member of its space: write back 0
             _ => {
@@ -655,6 +703,85 @@ impl ProtocolHandler for CallRoomProtocol {
         }
         Ok(())
     }
+}
+
+/// Dials one call peer: room id out, 1-byte ack back (1 = accepted).
+pub(crate) async fn dial_call_peer(endpoint: &Endpoint, room_id: Uuid, peer: impl Into<EndpointAddr>) -> Result<Connection> {
+    let dial = async {
+        let connection = endpoint.connect(peer, CALL_ROOM_ALPN).await?;
+        let (mut send, mut recv) = connection.open_bi().await?;
+        send.write_all(room_id.as_bytes()).await?;
+        let _ = send.finish();
+        let mut ack = [0u8; 1];
+        recv.read_exact(&mut ack).await?;
+        anyhow::ensure!(ack[0] == 1, "peer declined the call room");
+        Ok(connection)
+    };
+    tokio::time::timeout(CALL_DIAL_TIMEOUT, dial).await.map_err(|_| anyhow!("timed out"))?
+}
+
+/// Keeps a joined call connected to everyone its call log counts as active:
+/// peers whose entry synced late, peers that joined at the same moment and
+/// connections that dropped. only the smaller endpoint id dials,
+/// two sides never dial each other at the same time. Ends when call is closed.
+pub(crate) fn spawn_mesh_reconciler(endpoint: Endpoint, blobs: FsStore, room: CallRoom, channel: MeshVoiceChannel) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let my_id = endpoint.id().to_string();
+        let mut tick = tokio::time::interval(RECONCILE_INTERVAL);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut dials: JoinSet<(String, Result<Connection>)> = JoinSet::new();
+        let mut in_flight: HashSet<String> = HashSet::new();
+        let mut backoff: HashMap<String, (Instant, Duration)> = HashMap::new();
+
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {}
+                Some(Ok((peer, result))) = dials.join_next() => {
+                    in_flight.remove(&peer);
+                    match result {
+                        Ok(connection) => {
+                            backoff.remove(&peer);
+                            if channel.add_peer(peer.clone(), connection) == AddPeer::New {
+                                channel.peer_connected(peer);
+                            }
+                        }
+                        Err(e) => {
+                            let delay = backoff.get(&peer).map_or(REDIAL_BACKOFF_MIN, |(_, d)| (*d * 2).min(REDIAL_BACKOFF_MAX));
+                            eprintln!("failed to redial {peer} for call room {}: {e:#}", room.id);
+                            backoff.insert(peer, (Instant::now() + delay, delay));
+                        }
+                    }
+                    continue;
+                }
+            }
+            if channel.is_closed() {
+                return;
+            }
+            let Ok(active) = room.list_active_members(blobs.clone()).await else { continue };
+            backoff.retain(|peer, _| active.contains(peer));
+            let now = Instant::now();
+            for peer in active {
+                if my_id >= peer || in_flight.contains(&peer) {
+                    continue;
+                }
+                if channel.connection_for(&peer).is_some() {
+                    backoff.remove(&peer);
+                    continue;
+                }
+                if backoff.get(&peer).is_some_and(|(until, _)| *until > now) {
+                    continue;
+                }
+                let Ok(peer_id) = peer.parse::<EndpointId>() else { continue };
+                in_flight.insert(peer.clone());
+                let endpoint = endpoint.clone();
+                let room_id = room.id;
+                dials.spawn(async move {
+                    let result = dial_call_peer(&endpoint, room_id, peer_id).await;
+                    (peer, result)
+                });
+            }
+        }
+    })
 }
 
 #[cfg(test)]

@@ -67,6 +67,8 @@ struct CurrentCall {
     space_id: Uuid,
     room_id: Uuid,
     call: MeshActiveCall,
+    /// redials missing peers during a call, see spawn_mesh_reconciler
+    reconciler: JoinHandle<()>,
 }
 
 impl Node {
@@ -294,7 +296,6 @@ impl Node {
         let call_room_protocol = crate::channel::CallRoomProtocol::new(
             self.active_call_rooms.clone(),
             self.room_spaces.clone(),
-            self.events.clone(),
             self.spaces.clone(),
         );
 
@@ -558,20 +559,7 @@ impl Node {
             }
             let endpoint = endpoint.clone();
             dials.spawn(async move {
-                let dial = async {
-                    let connection = endpoint.connect(peer_addr, crate::channel::CALL_ROOM_ALPN).await?;
-                    let (mut send, mut recv) = connection.open_bi().await?;
-                    send.write_all(room_id.as_bytes()).await?;
-                    let _ = send.finish();
-                    let mut ack = [0u8; 1];
-                    recv.read_exact(&mut ack).await?;
-                    anyhow::ensure!(ack[0] == 1, "peer declined the call room");
-                    Ok(connection)
-                };
-                let result = match tokio::time::timeout(CALL_DIAL_TIMEOUT, dial).await {
-                    Ok(result) => result,
-                    Err(_) => Err(anyhow::anyhow!("timed out")),
-                };
+                let result = crate::channel::dial_call_peer(&endpoint, room_id, peer_addr).await;
                 (peer_id_str, result)
             });
         }
@@ -676,10 +664,13 @@ impl Node {
         }
 
         let room = self.space(space_id)?.call_room(room_id).await?;
+        let endpoint = self.require_endpoint()?.clone();
+        let blobs = self.require_blobs()?.clone();
         self.end_call().await;
 
-        let (call, _) = self.join_call_room(space_id, &room).await?;
-        *self.current_call.lock().unwrap() = Some(CurrentCall { space_id, room_id, call });
+        let (call, channel) = self.join_call_room(space_id, &room).await?;
+        let reconciler = crate::channel::spawn_mesh_reconciler(endpoint, blobs, room, channel);
+        *self.current_call.lock().unwrap() = Some(CurrentCall { space_id, room_id, call, reconciler });
         self.emit_call_state();
         self.sfx.cue(SoundEffect::CallJoin);
         Ok(CallState { space_id, room_id, muted: self.sound.is_muted() })
@@ -695,6 +686,7 @@ impl Node {
         let Some(current) = self.current_call.lock().unwrap().take() else {
             return false;
         };
+        current.reconciler.abort();
         if let Err(e) = self.leave_call_room(current.room_id, current.call).await {
             eprintln!("failed to publish call departure for room {}: {e:#}", current.room_id);
         }
@@ -763,8 +755,6 @@ impl Node {
 }
 
 const PRESENCE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
-/// How long joining a call waits for any one peer to answer.
-const CALL_DIAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 fn collect_message_room(event: AppEvent, touched: &mut HashSet<(Uuid, Uuid)>) {
     if let AppEvent::NewMessage { space_id, room_id, .. } = event {

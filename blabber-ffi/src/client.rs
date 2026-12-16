@@ -9,15 +9,18 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
 
 use blabber_core::identity::Identity;
 use blabber_core::invite::Invite;
 use blabber_core::node::Node;
 use blabber_core::storage::{sanitize_path_component, NodeStorage};
+use blabber_core::AppEvent;
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast;
 use tokio::sync::Mutex as TokioMutex;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -50,7 +53,7 @@ pub struct BlabberClient {
     /// Kept in step with the node's current call by `sync_ios_call`. Held as an
     /// `Arc` so the audio callbacks clone it out under a short lock and do the
     /// encoding/mixing outside it, never blocking each other.
-    #[cfg(target_os = "ios")]
+    #[cfg(ios_voice)]
     ios_call: StdMutex<Option<Arc<blabber_core::channel::IosActiveCall>>>,
 }
 
@@ -72,7 +75,7 @@ impl BlabberClient {
     /// sequence 0, which peers would drop as old packets), replaces it for a
     /// new room, and clears it when there is no call (left, failed join, left
     /// the space, logged out).
-    #[cfg(target_os = "ios")]
+    #[cfg(ios_voice)]
     fn sync_ios_call(&self, node: Option<&Node>) {
         let room_id = node.and_then(|n| n.current_call()).map(|c| c.room_id);
         let mut slot = self.ios_call.lock().unwrap();
@@ -90,11 +93,11 @@ impl BlabberClient {
         }
     }
 
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(ios_voice))]
     fn sync_ios_call(&self, _node: Option<&Node>) {}
 
     /// The live voice bridge, cloned out so the caller works without the lock.
-    #[cfg(target_os = "ios")]
+    #[cfg(ios_voice)]
     fn current_ios_call(&self) -> Option<Arc<blabber_core::channel::IosActiveCall>> {
         self.ios_call.lock().unwrap().clone()
     }
@@ -124,7 +127,7 @@ impl BlabberClient {
             node: TokioMutex::new(None),
             event_bridge: StdMutex::new(None),
             listener: StdMutex::new(None),
-            #[cfg(target_os = "ios")]
+            #[cfg(ios_voice)]
             ios_call: StdMutex::new(None),
         }))
     }
@@ -184,6 +187,13 @@ impl BlabberClient {
         let name = identity.display_name.clone();
         self.block_on(self.start_node_for_identity(identity))?;
         Ok(name)
+    }
+
+    /// Whether `password` unlocks the identity, without starting a session.
+    pub fn verify_password(&self, display_name: String, password: String) -> bool {
+        let password = Zeroizing::new(password);
+        let Ok(path) = self.identity_path(display_name.trim()) else { return false };
+        Identity::load_from_disk(&path, &password).is_ok()
     }
 
     pub fn logout(&self) -> FfiResult<()> {
@@ -342,6 +352,48 @@ impl BlabberClient {
         })
     }
 
+    /// For a short background run (iOS app refresh): wakes the network after a
+    /// suspension, waits until the relay is reachable and incoming sync has gone
+    /// quiet, at most `max_seconds`, and returns the ids of the unread rooms.
+    pub fn refresh_unread(&self, max_seconds: u32) -> FfiResult<Vec<String>> {
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            let node = require_node(&guard)?;
+            let mut events = node.subscribe_events();
+            if let Some(endpoint) = node.endpoint.as_ref() {
+                endpoint.network_change().await;
+            }
+            let deadline = Instant::now() + Duration::from_secs(max_seconds.into());
+            let mut online_since = node.snapshot().await.online.then(Instant::now);
+            let mut last_activity = Instant::now();
+            loop {
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                let settled = online_since.is_some_and(|since| {
+                    now - since >= REFRESH_MIN_ONLINE && now - last_activity >= REFRESH_QUIET
+                });
+                if settled {
+                    break;
+                }
+                match tokio::time::timeout(Duration::from_millis(250), events.recv()).await {
+                    Ok(Ok(AppEvent::OnlineChanged { online })) => online_since = online.then(Instant::now),
+                    Ok(Ok(
+                        AppEvent::NewMessage { .. }
+                        | AppEvent::NewRoom { .. }
+                        | AppEvent::RoomUnreadChanged { .. }
+                        | AppEvent::SpaceAdded { .. },
+                    ))
+                    | Ok(Err(broadcast::error::RecvError::Lagged(_))) => last_activity = Instant::now(),
+                    Ok(Err(broadcast::error::RecvError::Closed)) => break,
+                    Ok(Ok(_)) | Err(_) => {}
+                }
+            }
+            Ok(node.snapshot().await.unread.into_iter().map(|id| id.to_string()).collect())
+        })
+    }
+
     pub fn my_endpoint_id(&self) -> FfiResult<String> {
         self.block_on(async {
             let guard = self.node.lock().await;
@@ -419,7 +471,7 @@ impl BlabberClient {
     pub fn leave_call_room(&self) -> FfiResult<()> {
         // Stop sending and playing audio right away, even if the node lock is
         // busy for a moment.
-        #[cfg(target_os = "ios")]
+        #[cfg(ios_voice)]
         if let Some(call) = self.ios_call.lock().unwrap().take() {
             call.hang_up();
         }
@@ -447,11 +499,11 @@ impl BlabberClient {
     /// whole frames and broadcasts them to peers; a no-op when not in a call or
     /// muted. A no-op on non-iOS targets. Real-time safe (no runtime, no block).
     pub fn push_voice_frames(&self, samples: Vec<f32>) {
-        #[cfg(target_os = "ios")]
+        #[cfg(ios_voice)]
         if let Some(call) = self.current_ios_call() {
             call.push_capture(&samples);
         }
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(not(ios_voice))]
         let _ = samples;
     }
 
@@ -459,8 +511,9 @@ impl BlabberClient {
     /// f32 at the 48 kHz wire rate — for the audio engine's render callback.
     /// Returns silence when not in a call, or on non-iOS targets. Real-time safe.
     pub fn render_voice_frames(&self, count: u32) -> Vec<f32> {
+        #[allow(unused_mut)]
         let mut out = vec![0.0f32; count as usize];
-        #[cfg(target_os = "ios")]
+        #[cfg(ios_voice)]
         if let Some(call) = self.current_ios_call() {
             call.render_playback(&mut out);
         }
@@ -482,9 +535,9 @@ impl BlabberClient {
         let mut node = Node::new(identity);
         // Core has no audio output on iOS; forward its sound effects (with its
         // rules, e.g. one receive sound per batch of messages) to the app.
-        // iOS-only: there the FFI always links core's audio-free stub (a
+        // Only with `ios_voice`: there the FFI links core's audio-free stub (a
         // workspace build for the desktop unifies in the real SoundHandler).
-        #[cfg(target_os = "ios")]
+        #[cfg(ios_voice)]
         if let Some(listener) = self.listener.lock().unwrap().clone() {
             node.sound.set_effect_hook(Some(Arc::new(move |name: &str| {
                 listener.on_event(AppEventFfi::SoundEffect { name: name.to_string() });
@@ -538,6 +591,12 @@ impl BlabberClient {
         })
     }
 }
+
+/// A background refresh returns no earlier than this after the relay is reachable,
+/// so the docs had a chance to start syncing...
+const REFRESH_MIN_ONLINE: Duration = Duration::from_secs(5);
+/// ...and only once no new message or room arrived for this long.
+const REFRESH_QUIET: Duration = Duration::from_secs(3);
 
 fn require_node(slot: &Option<Node>) -> FfiResult<&Node> {
     slot.as_ref()

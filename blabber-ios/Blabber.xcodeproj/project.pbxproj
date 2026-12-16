@@ -64,6 +64,7 @@
 		BBF7D742B7B7B4008AEF28D3 /* selectlist_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = 0C89E694907A6855E8965CC6 /* selectlist_normal.png */; };
 		BC45D4BB1898C2F3866443E7 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80D6156E6B54386991C41C8C /* HomeView.swift */; };
 		C64DF5CB663FC033A36429D8 /* blabber_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FABA199F89BDF3FC4D6B7A2 /* blabber_ffi.swift */; };
+		30A409F0508AE90C3444CA7F /* BackgroundRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87A38051CAD3F22CD6E3F463 /* BackgroundRefresh.swift */; };
 		C78B02875BB4826DBD640C53 /* SoundPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DE9348994794F548DE90892 /* SoundPlayer.swift */; };
 		CCBAEBFD45DEC8ED739CBC3B /* send.png in Resources */ = {isa = PBXBuildFile; fileRef = 1F30F7C48785C3538F5CCEA9 /* send.png */; };
 		CCDA2CD228FE13B7D8ABA51C /* mic.png in Resources */ = {isa = PBXBuildFile; fileRef = 1B99AAB6B91A761659F1C3C1 /* mic.png */; };
@@ -97,6 +98,7 @@
 		1B99AAB6B91A761659F1C3C1 /* mic.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mic.png; sourceTree = "<group>"; };
 		1BDF833CF9CC3FFEBBA1D6D8 /* button_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = button_normal.png; sourceTree = "<group>"; };
 		1BEC9B78D9EB13818EA91204 /* BlabberApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlabberApp.swift; sourceTree = "<group>"; };
+		87A38051CAD3F22CD6E3F463 /* BackgroundRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRefresh.swift; sourceTree = "<group>"; };
 		1DE9348994794F548DE90892 /* SoundPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundPlayer.swift; sourceTree = "<group>"; };
 		1F30F7C48785C3538F5CCEA9 /* send.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = send.png; sourceTree = "<group>"; };
 		23C565374BBDEAFC17A8DDBD /* BlabberFFI.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = BlabberFFI.xcframework; path = Generated/BlabberFFI.xcframework; sourceTree = "<group>"; };
@@ -299,6 +301,7 @@
 				1BEC9B78D9EB13818EA91204 /* BlabberApp.swift */,
 				50D56916B91D6E9F687F0580 /* BlabberService.swift */,
 				BE4FF3C58571D1B662671A89 /* Info.plist */,
+				87A38051CAD3F22CD6E3F463 /* BackgroundRefresh.swift */,
 				1DE9348994794F548DE90892 /* SoundPlayer.swift */,
 				B0CBC6DD76A26E32BB737F08 /* Theme.swift */,
 				E77F02D444625DEE32F5DBD5 /* VoiceEngine.swift */,
@@ -496,6 +499,7 @@
 				EFF77F1ED8174B1D90B31750 /* PxTextField.swift in Sources */,
 				88419691AD54E389CBB5308A /* RootView.swift in Sources */,
 				EF3EED56FBAC17FB5C6FE6C5 /* SettingsDrawer.swift in Sources */,
+				30A409F0508AE90C3444CA7F /* BackgroundRefresh.swift in Sources */,
 				C78B02875BB4826DBD640C53 /* SoundPlayer.swift in Sources */,
 				39962D3FD2F44A98DD35F980 /* Theme.swift in Sources */,
 				9EEDF7EC072EF721099764AB /* VoiceEngine.swift in Sources */,

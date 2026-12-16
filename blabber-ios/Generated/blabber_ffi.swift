@@ -585,6 +585,13 @@ public protocol BlabberClientProtocol: AnyObject, Sendable {
     func pushVoiceFrames(samples: [Float]) 
     
     /**
+     * For a short background run (iOS app refresh): wakes the network after a
+     * suspension, waits until the relay is reachable and incoming sync has gone
+     * quiet, at most `max_seconds`, and returns the ids of the unread rooms.
+     */
+    func refreshUnread(maxSeconds: UInt32) throws  -> [String]
+    
+    /**
      * Native voice playback (iOS). Returns `count` mixed peer samples — mono
      * f32 at the 48 kHz wire rate — for the audio engine's render callback.
      * Returns silence when not in a call, or on non-iOS targets. Real-time safe.
@@ -608,6 +615,11 @@ public protocol BlabberClientProtocol: AnyObject, Sendable {
     func setMuted(muted: Bool) throws  -> CallStateFfi?
     
     func snapshot() throws  -> SnapshotFfi
+    
+    /**
+     * Whether `password` unlocks the identity, without starting a session.
+     */
+    func verifyPassword(displayName: String, password: String)  -> Bool
     
 }
 open class BlabberClient: BlabberClientProtocol, @unchecked Sendable {
@@ -827,6 +839,19 @@ open func pushVoiceFrames(samples: [Float])  {try! rustCall() {
 }
     
     /**
+     * For a short background run (iOS app refresh): wakes the network after a
+     * suspension, waits until the relay is reachable and incoming sync has gone
+     * quiet, at most `max_seconds`, and returns the ids of the unread rooms.
+     */
+open func refreshUnread(maxSeconds: UInt32)throws  -> [String]  {
+    return try  FfiConverterSequenceString.lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_refresh_unread(self.uniffiClonePointer(),
+        FfiConverterUInt32.lower(maxSeconds),$0
+    )
+})
+}
+    
+    /**
      * Native voice playback (iOS). Returns `count` mixed peer samples — mono
      * f32 at the 48 kHz wire rate — for the audio engine's render callback.
      * Returns silence when not in a call, or on non-iOS targets. Real-time safe.
@@ -900,6 +925,18 @@ open func setMuted(muted: Bool)throws  -> CallStateFfi?  {
 open func snapshot()throws  -> SnapshotFfi  {
     return try  FfiConverterTypeSnapshotFfi_lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
     uniffi_blabber_ffi_fn_method_blabberclient_snapshot(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+    /**
+     * Whether `password` unlocks the identity, without starting a session.
+     */
+open func verifyPassword(displayName: String, password: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_blabber_ffi_fn_method_blabberclient_verify_password(self.uniffiClonePointer(),
+        FfiConverterString.lower(displayName),
+        FfiConverterString.lower(password),$0
     )
 })
 }
@@ -2534,6 +2571,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_blabber_ffi_checksum_method_blabberclient_push_voice_frames() != 43300) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_refresh_unread() != 39358) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_render_voice_frames() != 28266) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2556,6 +2596,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_snapshot() != 46827) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_verify_password() != 47477) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_eventlistener_on_event() != 21102) {

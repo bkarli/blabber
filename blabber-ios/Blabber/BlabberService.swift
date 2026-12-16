@@ -24,7 +24,10 @@ final class BlabberService: ObservableObject {
     @Published var channelsBySpace: [String: [RoomInfoFfi]] = [:]
     @Published var membersBySpace: [String: [MemberViewFfi]] = [:]
     @Published var messagesByRoom: [String: [MessageViewFfi]] = [:]
-    @Published var unreadRoomIds: Set<String> = []
+    /// The app icon badge always shows how many of these there are.
+    @Published var unreadRoomIds: Set<String> = [] {
+        didSet { if unreadRoomIds.count != oldValue.count { BackgroundRefresh.setBadge(unreadRoomIds.count) } }
+    }
     @Published var participantsByRoom: [String: [String]] = [:]
     /// The current call. Every way a call starts or ends (join, hang-up,
     /// leaving the space, logout, core events) goes through here, so the
@@ -43,6 +46,8 @@ final class BlabberService: ObservableObject {
     /// Display name of the logged-in identity.
     @Published var displayName = ""
     @Published var online = false
+    /// Whether this identity may be logged in in the background to check for messages.
+    @Published var backgroundChecksEnabled = false
 
     private let client: BlabberClient
     /// Native voice backend while in a call; `nil` otherwise.
@@ -99,6 +104,7 @@ final class BlabberService: ObservableObject {
             let display = try await run { [client] in try client.login(displayName: name, password: password) }
             displayName = display
             await initializeSession()
+            backgroundChecksEnabled = BackgroundCredentials.storedName() == display
             session = .loggedIn(name: display)
         } catch {
             errorMessage = error.blabberMessage
@@ -120,7 +126,9 @@ final class BlabberService: ObservableObject {
         }
     }
 
+    /// Logging out on purpose also ends background checks for this identity.
     func logout() async {
+        forgetBackgroundCredentials()
         try? await run { [client] in try client.logout() }
         resetState()
         session = .loggedOut
@@ -130,6 +138,7 @@ final class BlabberService: ObservableObject {
     /// Logs out and permanently deletes the current identity from this device.
     func deleteIdentity() async throws {
         let name = displayName
+        forgetBackgroundCredentials()
         try? await run { [client] in try client.logout() }
         resetState()
         session = .loggedOut
@@ -156,6 +165,50 @@ final class BlabberService: ObservableObject {
         spaces = []; roomsBySpace = [:]; channelsBySpace = [:]; membersBySpace = [:]
         messagesByRoom = [:]; unreadRoomIds = []; participantsByRoom = [:]
         call = nil; online = false; eventQueue = nil; displayName = ""
+        backgroundChecksEnabled = false
+    }
+
+    // MARK: - Background checks
+
+    /// Turns on background checks for the logged-in identity. The password is
+    /// checked first and then kept in the Keychain, so a refresh can log in.
+    func enableBackgroundChecks(password: String) async throws {
+        let name = displayName
+        let valid = try await run { [client] in client.verifyPassword(displayName: name, password: password) }
+        guard valid else { throw BlabberError.Message(message: "Wrong password") }
+        guard await BackgroundRefresh.requestBadgePermission() else {
+            throw BlabberError.Message(message: "Allow badges for Blabber in the iOS Settings app first")
+        }
+        try BackgroundCredentials.save(name: name, password: password)
+        backgroundChecksEnabled = true
+        BackgroundRefresh.setBadge(unreadRoomIds.count)
+        BackgroundRefresh.schedule()
+    }
+
+    func disableBackgroundChecks() {
+        forgetBackgroundCredentials()
+    }
+
+    private func forgetBackgroundCredentials() {
+        guard BackgroundCredentials.storedName() == displayName else { return }
+        BackgroundCredentials.delete()
+        BackgroundRefresh.cancel()
+        backgroundChecksEnabled = false
+    }
+
+    /// One background refresh: log in from the Keychain if there is no session,
+    /// sync for a few seconds and update the unread rooms (and with them the badge).
+    func backgroundRefresh() async {
+        if case .loggedIn = session {
+        } else if let stored = BackgroundCredentials.load() {
+            await login(name: stored.name, password: stored.password)
+        }
+        guard case .loggedIn = session, backgroundChecksEnabled else { return }
+        BackgroundRefresh.schedule()
+        let seconds = BackgroundRefresh.syncSeconds
+        if let unread = try? await run({ [client] in try client.refreshUnread(maxSeconds: seconds) }) {
+            unreadRoomIds = Set(unread)
+        }
     }
 
     private func applySnapshot(_ snap: SnapshotFfi) {
@@ -176,6 +229,8 @@ final class BlabberService: ObservableObject {
     fileprivate func handle(_ event: AppEventFfi) {
         // Sounds are played as they come, not held back with the state events.
         if case .soundEffect(let name) = event {
+            // a background refresh must not make noise
+            guard UIApplication.shared.applicationState == .active else { return }
             if let effect = SoundPlayer.Effect(rawValue: name) { SoundPlayer.shared.play(effect) }
             return
         }

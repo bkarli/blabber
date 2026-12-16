@@ -26,9 +26,14 @@
 	<string>Blabber connects directly to peers on your network for chat and voice.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Blabber uses your microphone for voice channels.</string>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.tiberobo.blabber.refresh</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>fetch</string>
 		<string>voip</string>
 	</array>
 	<key>UILaunchScreen</key>

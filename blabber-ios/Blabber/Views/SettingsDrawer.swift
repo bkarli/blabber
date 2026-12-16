@@ -11,6 +11,10 @@ struct SettingsDrawer: View {
     @State private var confirmDelete = false
     @State private var deleteError: String?
     @State private var deleting = false
+    @State private var askBackgroundPassword = false
+    @State private var backgroundPassword = ""
+    @State private var backgroundError: String?
+    @State private var enablingBackground = false
 
     var body: some View {
         PxDrawer(isPresented: $isPresented) {
@@ -32,6 +36,25 @@ struct SettingsDrawer: View {
                             }
                         }
                         .buttonStyle(.plain)
+                    }
+                    PxLine()
+                    section("Background", color: Theme.titleAudio) {
+                        Button {
+                            if service.backgroundChecksEnabled { service.disableBackgroundChecks() }
+                            else { backgroundPassword = ""; backgroundError = nil; askBackgroundPassword = true }
+                        } label: {
+                            HStack {
+                                PxLabel("Check for new messages")
+                                Spacer()
+                                PxIcon(service.backgroundChecksEnabled ? "check" : "square", scale: 2.0 / 3.0)
+                                    .frame(width: 26, height: 26)
+                                    .pxFrame("text")
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        Text("Now and then iOS lets Blabber sync in the background and show your unread rooms on the app icon. Your password is kept in this device's Keychain while this is on.")
+                            .font(Theme.font(13))
+                            .foregroundStyle(Theme.mutedFg)
                     }
                     PxLine()
                     section("Identity", color: Theme.titleIdentity) {
@@ -60,6 +83,18 @@ struct SettingsDrawer: View {
         }
         .onChange(of: soundEffects) { _, on in SoundPlayer.shared.enabled = on }
         .onAppear { SoundPlayer.shared.enabled = soundEffects }
+        .pxDialog(isPresented: $askBackgroundPassword, title: "Check in the background") {
+            VStack(alignment: .leading, spacing: 16) {
+                PxLabel("Password for \"\(service.displayName)\"")
+                PxTextField(text: $backgroundPassword, isSecure: true, submitLabel: .go, onSubmit: enableBackground)
+                if let backgroundError {
+                    Text(backgroundError).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+                }
+                PxButton(enablingBackground ? "Checking..." : "Turn on", isEnabled: !enablingBackground && !backgroundPassword.isEmpty) {
+                    enableBackground()
+                }
+            }
+        }
         .pxDialog(isPresented: $confirmDelete, title: "Delete this identity?") {
             VStack(alignment: .leading, spacing: 16) {
                 Text("This will permanently delete \"\(service.displayName)\" from this device. This action cannot be undone, and you will lose access to this identity's spaces unless you have another way to rejoin them.")
@@ -82,6 +117,22 @@ struct SettingsDrawer: View {
                     }
                 }
             }
+        }
+    }
+
+    private func enableBackground() {
+        guard !enablingBackground, !backgroundPassword.isEmpty else { return }
+        enablingBackground = true
+        backgroundError = nil
+        Task {
+            do {
+                try await service.enableBackgroundChecks(password: backgroundPassword)
+                askBackgroundPassword = false
+            } catch {
+                backgroundError = error.blabberMessage
+            }
+            backgroundPassword = ""
+            enablingBackground = false
         }
     }
 
