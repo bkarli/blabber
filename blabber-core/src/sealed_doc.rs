@@ -3,7 +3,7 @@
 use uuid::Uuid;
 use anyhow::Result;
 use zeroize::Zeroizing;
-use n0_future::StreamExt;
+use n0_future::{StreamExt, task::AbortOnDropHandle};
 use iroh_docs::engine::LiveEvent;
 use tokio::{sync::Mutex, task::JoinHandle};
 use std::{collections::{HashMap, HashSet}, sync::Arc};
@@ -206,7 +206,7 @@ where
     });
 
     let live = watcher.clone();
-    let handle = watch_doc(doc.clone(), label, move |event| {
+    let handle = AbortOnDropHandle::new(watch_doc(doc.clone(), label, move |event| {
     let watcher = live.clone();
         async move {
             match event {
@@ -218,7 +218,7 @@ where
             }
         }
     })
-    .await?;
+    .await?);
     
 
     let entries = doc
@@ -230,7 +230,7 @@ where
     while let Some(entry) = entries.next().await {
         watcher.offer(entry?).await;
     }
-    Ok(handle)
+    Ok(handle.detach())
 }
 
 struct Watcher<F> {

@@ -141,9 +141,8 @@ pub struct Space {
     pub member_cache: Arc<Mutex<Vec<Member>>>,
     online: Arc<StdMutex<HashSet<EndpointId>>>,
 
-    /// Every background watcher of this space and its rooms, kept so `leave`
-    /// can stop them instead of leaking them detached.
-    watch_handles: Arc<Mutex<Vec<JoinHandle<()>>>>,
+    /// Every background watcher of this space and its rooms.
+    watch_handles: Arc<StdMutex<Option<Vec<JoinHandle<()>>>>>,
 }
 
 impl Space {
@@ -251,7 +250,7 @@ impl Space {
             call_rooms: Default::default(),
             member_cache: Default::default(),
             online: Default::default(),
-            watch_handles: Default::default(),
+            watch_handles: Arc::new(StdMutex::new(Some(Vec::new()))),
         }
     }
 
@@ -319,21 +318,17 @@ impl Space {
     }
 
     /// Leave this space for good: announce the departure by writing a
-    /// tombstone, stop every watcher, and drop the local doc replicas.
+    /// tombstone and drop the local doc replicas.
     ///
     /// The tombstone is only queued for replication when this returns, not
     /// confirmed by every peer. We give it a short window to go out over
     /// already-connected gossip/sync sessions before tearing the docs down.
     /// Peers we weren't connected to may not see the departure until they
     /// next sync with someone who did.
-    pub async fn leave(&self, author: AuthorId) -> Result<()> {
+    pub(crate) async fn leave(&self, author: AuthorId) -> Result<()> {
         self.remove_self_as_member(author).await?;
 
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-
-        for handle in self.watch_handles.lock().await.drain(..) {
-            handle.abort();
-        }
 
         self.docs.drop_doc(self.members.id()).await.ok();
         self.docs.drop_doc(self.info.id()).await.ok();
@@ -637,16 +632,44 @@ impl Space {
     async fn watch_room(&self, room: &Room, events: &broadcast::Sender<AppEvent>) -> Result<()> {
         let label = format!("{}/{}", self.name, room.name);
         if let Some(handle) = room.watch(events.clone(), label, self.id).await? {
-            self.watch_handles.lock().await.push(handle);
+            self.keep(handle);
         }
         Ok(())
     }
 
     async fn watch_call_room(&self, room: &CallRoom, events: &broadcast::Sender<AppEvent>) -> Result<()> {
         let label = format!("{}/call/{}", self.name, room.name);
-        let handle = room.watch(events.clone(), self.blobs.clone(), label, self.id).await?;
-        self.watch_handles.lock().await.push(handle);
+        self.keep(room.watch(events.clone(), self.blobs.clone(), label, self.id).await?);
         Ok(())
+    }
+
+    fn keep(&self, handle: JoinHandle<()>) {
+        match self.watch_handles.lock().unwrap().as_mut() {
+            Some(handles) => handles.push(handle),
+            None => handle.abort(),
+        }
+    }
+
+    pub(crate) async fn stop_watching(&self) {
+        loop {
+            let handles = {
+                let mut guard = self.watch_handles.lock().unwrap();
+                let handles = guard.as_mut().map(std::mem::take).unwrap_or_default();
+                if handles.is_empty() {
+                    *guard = None;
+                }
+                handles
+            };
+            if handles.is_empty() {
+                break;
+            }
+            for handle in &handles {
+                handle.abort();
+            }
+            for handle in handles {
+                let _ = handle.await;
+            }
+        }
     }
 
     // --------------------------------------------------------------- watching
@@ -659,24 +682,20 @@ impl Space {
     pub async fn watch(&self, events: broadcast::Sender<AppEvent>, presence: Presence) -> Result<()> {
         self.member_cache.lock().await.clear();
 
-        let mut handles = vec![
-            self.watch_presence(events.clone(), presence.clone()).await?,
-            self.watch_relay_members(events.clone(), presence.clone()).await?,
-        ];
+        self.keep(self.watch_presence(events.clone(), presence.clone()).await?);
+        self.keep(self.watch_relay_members(events.clone(), presence.clone()).await?);
 
         match &self.sealed {
             Some(sealed) => {
-                handles.push(self.watch_members(sealed, events.clone(), presence).await?);
-                handles.push(self.watch_rooms(sealed, events.clone()).await?);
-                handles.push(self.watch_call_rooms(sealed, events).await?);
+                self.keep(self.watch_members(sealed, events.clone(), presence).await?);
+                self.keep(self.watch_rooms(sealed, events.clone()).await?);
+                self.keep(self.watch_call_rooms(sealed, events).await?);
             }
             None => {
-                handles.push(self.watch_relay_rooms(events.clone()).await?);
-                handles.push(self.watch_relay_call_rooms(events).await?);
+                self.keep(self.watch_relay_rooms(events.clone()).await?);
+                self.keep(self.watch_relay_call_rooms(events).await?);
             }
         }
-
-        self.watch_handles.lock().await.extend(handles);
         Ok(())
     }
 

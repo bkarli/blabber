@@ -8,6 +8,9 @@
 //! after each transition.
 
 use anyhow::Result;
+use blabber_core::AppEvent;
+use tokio::sync::broadcast::error::TryRecvError;
+use uuid::Uuid;
 
 mod common;
 use common::{make_node, message_text, wait_until, wait_until_async};
@@ -114,6 +117,7 @@ async fn full_cycle_join_chat_call_leave_rejoin_chat() -> Result<()> {
     );
 
     // --- leave (the space) ---
+    let mut events_b = node_b.subscribe_events();
     node_b.leave_space(space_b.id()).await?;
     assert!(
         wait_until_async(3000, 100, || async {
@@ -127,6 +131,22 @@ async fn full_cycle_join_chat_call_leave_rejoin_chat() -> Result<()> {
         .await,
         "A should observe B leaving the space"
     );
+
+    room_a.send_message(author_a, "after B left").await?;
+    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+    let mut removed = false;
+    loop {
+        match events_b.try_recv() {
+            Ok(AppEvent::SpaceRemoved { space_id }) if space_id == space_b.id() => removed = true,
+            Ok(event) => assert!(
+                !removed || space_of(&event) != Some(space_b.id()),
+                "event of the left space after SpaceRemoved: {event:?}"
+            ),
+            Err(TryRecvError::Empty) => break,
+            Err(e) => panic!("event stream broke: {e}"),
+        }
+    }
+    assert!(removed, "B should get SpaceRemoved");
 
     // --- rejoin ---
     let space_b2 = node_b.join_space(space_a.create_invite().await?).await?;
@@ -702,4 +722,20 @@ async fn multiple_rooms_and_call_rooms_all_discovered_after_rejoin() -> Result<(
     assert!(call_ids.contains(&call1_a.id) && call_ids.contains(&call2_a.id), "B should have discovered both call rooms");
 
     Ok(())
+}
+
+fn space_of(event: &AppEvent) -> Option<Uuid> {
+    match event {
+        AppEvent::NewMessage { space_id, .. }
+        | AppEvent::RoomUnreadChanged { space_id, .. }
+        | AppEvent::MemberChanged { space_id, .. }
+        | AppEvent::MemberLeft { space_id, .. }
+        | AppEvent::NewRoom { space_id, .. }
+        | AppEvent::NewCallRoom { space_id, .. }
+        | AppEvent::NewCallParticipant { space_id, .. }
+        | AppEvent::CallParticipantLeft { space_id, .. }
+        | AppEvent::SpaceAdded { space_id, .. }
+        | AppEvent::SpaceRemoved { space_id } => Some(*space_id),
+        AppEvent::OnlineChanged { .. } | AppEvent::CallStateChanged { .. } => None,
+    }
 }

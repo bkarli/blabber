@@ -48,7 +48,7 @@ Assessment of the native iOS app (`blabber-ios/`, branch `ios-test`) against App
    - **Report:** a report action on a message opens an email to the contact address, with the message attached.
    - **Contact:** contact info in Settings.
    - **Terms:** terms of use accepted when the identity is created, with zero tolerance for objectionable content.
-2. **Guideline 2.5.4, background modes.** `blabber-ios/Blabber/Info.plist` declares `voip`, but there is no CallKit and no VoIP push. Remove `voip`. `audio` (used during calls) and `fetch` (the unread check) are justified.
+2. **Guideline 2.5.4, background modes.** ~~`Info.plist` declared `voip` without CallKit or VoIP push.~~ **Done:** `voip` is commented out in `blabber-ios/Blabber/Info.plist` and marked as possibly needed later for ringing incoming calls (PushKit + CallKit). `audio` (used during calls) and `fetch` (the unread check) are justified.
 3. **Guideline 2.1, the reviewer can't test the app alone.** A reviewer starts with an empty app: no space, no other person, nobody to call. The blind relay holds data but can't post messages or join calls. Needed:
    - an invite code in the review notes, for a space that already has content
    - a peer that is always online and can chat and answer calls (a desktop client or a small bot)
@@ -97,7 +97,7 @@ Assessment of the native iOS app (`blabber-ios/`, branch `ios-test`) against App
 
 | Step | Work | Where |
 |---|---|---|
-| 1 | Remove `voip`, add `PrivacyInfo.xcprivacy`, set the encryption key, restrict to iPhone, add a privacy policy and contact link in Settings | can be done on Linux |
+| 1 | ~~Remove `voip`~~ (done), add `PrivacyInfo.xcprivacy`, set the encryption key, restrict to iPhone, add a privacy policy and contact link in Settings | can be done on Linux |
 | 2 | Safety features: block (per device), report (email), terms at identity creation | can be done on Linux, partly in core |
 | 3 | Reviewer setup: a seeded space, a peer that's always online and can chat and call, review notes | desktop client or bot |
 | 4 | Device test pass: the `nm` scan, NAT64, iPad or iPhone-only, calls, background check | Mac + device |

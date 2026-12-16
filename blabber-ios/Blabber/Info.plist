@@ -34,7 +34,9 @@
 	<array>
 		<string>audio</string>
 		<string>fetch</string>
+		<!-- Possibly needed later: only with PushKit VoIP pushes + CallKit (ringing incoming calls). Unused today, so declaring it risks App Review guideline 2.5.4.
 		<string>voip</string>
+		-->
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

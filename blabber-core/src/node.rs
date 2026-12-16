@@ -398,8 +398,9 @@ impl Node {
             .spaces
             .remove(space_id)
             .with_context(|| format!("space {space_id} not found"))?;
-        let _ = self.events.send(AppEvent::SpaceRemoved { space_id });
         self.read.lock().await.remove_space(space_id).await;
+        space.stop_watching().await;
+        let _ = self.events.send(AppEvent::SpaceRemoved { space_id });
 
         space.leave(space.writable_author()?).await?;
 
@@ -483,6 +484,9 @@ impl Node {
             task.abort();
         }
         self.end_call().await;
+        for space in self.spaces.list() {
+            space.stop_watching().await;
+        }
         if let Some(router) = self.router {
             router
                 .shutdown()
@@ -768,15 +772,16 @@ async fn refresh_connections(
     presence: &Presence,
     events: &broadcast::Sender<AppEvent>,
 ) {
-    let spaces = spaces.list();
-    let endpoints: std::collections::HashSet<_> = spaces.iter().flat_map(|s| s.online_endpoints()).collect();
+    let list = spaces.list();
+    let endpoints: std::collections::HashSet<_> = list.iter().flat_map(|s| s.online_endpoints()).collect();
     for id in endpoints {
         let kind = classify_connection(endpoint, id).await;
         if !presence.connections.set(id, kind) {
             continue;
         }
-        for space in &spaces {
-            if let Some(member) = space.member_by_endpoint(id, presence).await {
+        for space in &list {
+            let Some(member) = space.member_by_endpoint(id, presence).await else { continue };
+            if spaces.find(space.id()).is_some() {
                 let _ = events.send(AppEvent::MemberChanged { space_id: space.id(), member });
             }
         }

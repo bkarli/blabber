@@ -181,9 +181,6 @@ export const useAppStore = defineStore('app', {
 
     dispatch(payload: AppEvent) {
       console.debug('[app-event]', payload);
-      if (payload.type !== 'SpaceAdded' && 'space_id' in payload && !this.spaces.some((s) => s.id === payload.space_id)) {
-        return;
-      }
       if (payload.type === 'NewMessage') {
         this.handleNewMessage(payload);
       } else if (payload.type === 'RoomUnreadChanged') {
