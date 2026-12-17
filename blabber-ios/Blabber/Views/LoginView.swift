@@ -68,17 +68,28 @@ struct LoginView: View {
             }
             .padding(.top, 22)
 
-            Group {
-                if tab == .login { loginTab } else { createTab }
+            // Both tabs are laid out on top of each other so the card keeps the
+            // height of the taller one: switching tabs never resizes it, and
+            // the action button below stays put (only its label changes).
+            ZStack(alignment: .topLeading) {
+                tabContent(.login) { loginTab }
+                tabContent(.create) { createTab }
             }
             .padding(.top, 20)
 
-            if let err = localError ?? service.errorMessage {
-                Text(err)
-                    .font(Theme.font(14))
-                    .foregroundStyle(Theme.destructive)
-                    .padding(.top, 12)
+            PxButton(actionTitle, isEnabled: !busy && !(tab == .login && service.identities.isEmpty),
+                     action: tab == .login ? submitLogin : submitCreate)
+                .padding(.top, 22)
+
+            // Reserve two lines for errors so one appearing doesn't grow the card.
+            ZStack(alignment: .topLeading) {
+                Text(" \n ").hidden()
+                if let err = localError ?? service.errorMessage {
+                    Text(err).foregroundStyle(Theme.destructive)
+                }
             }
+            .font(Theme.font(14))
+            .padding(.top, 12)
         }
         .padding(.horizontal, 18)
         .padding(.top, 24)
@@ -86,6 +97,21 @@ struct LoginView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .pxFrame("panel")
         .frame(maxWidth: 420)
+    }
+
+    private var actionTitle: String {
+        switch tab {
+        case .login: return busy ? "Logging in..." : "Login"
+        case .create: return busy ? "Creating..." : "Create Identity"
+        }
+    }
+
+    private func tabContent<Content: View>(_ value: Tab, @ViewBuilder content: () -> Content) -> some View {
+        let active = tab == value
+        return content()
+            .opacity(active ? 1 : 0)
+            .allowsHitTesting(active)
+            .accessibilityHidden(!active)
     }
 
     private func tabButton(_ title: String, _ value: Tab) -> some View {
@@ -105,8 +131,6 @@ struct LoginView: View {
                     PxTextField(text: $loginPassword, isSecure: true, submitLabel: .go, onSubmit: submitLogin)
                 }
                 .padding(.top, 17)
-                PxButton(busy ? "Logging in..." : "Login", isEnabled: !busy, action: submitLogin)
-                    .padding(.top, 22)
             }
         }
     }
@@ -124,8 +148,6 @@ struct LoginView: View {
                 PxTextField(text: $confirmPassword, isSecure: true, submitLabel: .go, onSubmit: submitCreate)
             }
             .padding(.top, 17)
-            PxButton(busy ? "Creating..." : "Create Identity", isEnabled: !busy, action: submitCreate)
-                .padding(.top, 22)
         }
     }
 

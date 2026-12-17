@@ -105,14 +105,14 @@ struct ChatView: View {
     }
 
     private var inputBar: some View {
-        HStack(spacing: 0) {
+        HStack(alignment: .bottom, spacing: 0) {
             PxIconButton(icon: "image") { showPhotoPicker = true }
                 .frame(width: 44, height: 44)
                 .disabled(sending)
             PxIconButton(icon: "paperclip") { showFileImporter = true }
                 .frame(width: 44, height: 44)
                 .disabled(sending)
-            PxTextField(placeholder: "", text: $draft, submitLabel: .send, onSubmit: send,
+            PxTextField(placeholder: "", text: $draft, maxLines: 3, submitLabel: .send, onSubmit: send,
                         onFocusChange: { if $0 { scrollToBottom += 1 } })
                 .padding(.leading, 3)
                 .padding(.trailing, 6)
@@ -124,11 +124,12 @@ struct ChatView: View {
             .padding(.trailing, 9)
         }
         .padding(.leading, 6)
-        .frame(height: 76)
+        .padding(.vertical, 14)
+        .frame(minHeight: 76)
     }
 
     private func send() {
-        let text = draft.trimmingCharacters(in: .whitespaces)
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !sending else { return }
         draft = ""
         Task { await service.sendMessage(spaceId: spaceId, roomId: roomId, content: text) }

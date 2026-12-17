@@ -7,6 +7,9 @@ struct PxTextField: View {
     @Binding var text: String
     var isSecure: Bool = false
     var multiline: Bool = false
+    /// Above 1: wrap long text and grow up to this many lines, then scroll.
+    /// Return still submits (it doesn't insert a line break).
+    var maxLines: Int = 1
     var submitLabel: SubmitLabel = .done
     var onSubmit: () -> Void = {}
     var onFocusChange: (Bool) -> Void = { _ in }
@@ -21,6 +24,19 @@ struct PxTextField: View {
             } else if multiline {
                 TextField("", text: $text, prompt: prompt, axis: .vertical)
                     .lineLimit(4...4)
+            } else if maxLines > 1 {
+                TextField("", text: $text, prompt: prompt, axis: .vertical)
+                    .lineLimit(1...maxLines)
+                    .padding(.vertical, 4)  // breathing room once it wraps
+                    .onChange(of: text) { old, new in
+                        // A vertical TextField turns Return into "\n" instead of
+                        // submitting: catch exactly that keystroke and submit.
+                        guard new.count == old.count + 1,
+                              new.filter({ $0 == "\n" }).count == old.filter({ $0 == "\n" }).count + 1
+                        else { return }
+                        text = old
+                        onSubmit()
+                    }
             } else {
                 TextField("", text: $text, prompt: prompt)
             }
@@ -34,7 +50,7 @@ struct PxTextField: View {
         .submitLabel(submitLabel)
         .onSubmit(onSubmit)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .pxFrame(multiline ? "textarea" : "text", state: focused ? .focused : .normal)
+        .pxFrame(multiline ? "textarea" : maxLines > 1 ? "textgrow" : "text", state: focused ? .focused : .normal)
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
         .onChange(of: focused) { _, isFocused in onFocusChange(isFocused) }

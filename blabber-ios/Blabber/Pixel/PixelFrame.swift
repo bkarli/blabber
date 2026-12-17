@@ -72,6 +72,8 @@ enum Frames {
         "segment": FrameDef(slice: PxInsets(3, 3, 3, 3), padding: PxInsets(1, 1, 1, 1)),
         "chatsegment": FrameDef(slice: PxInsets(3, 3, 3, 3), padding: PxInsets(1, 1, 1, 1)),
         "text": FrameDef(slice: PxInsets(3, 3, 3, 3), padding: PxInsets(3, 8, 3, 8), height: 26),
+        // `text` that grows with its content (wrapping inputs), never below one line.
+        "textgrow": FrameDef(sprite: "text", slice: PxInsets(3, 3, 3, 3), padding: PxInsets(3, 8, 3, 8), minHeight: 26),
         "textarea": FrameDef(sprite: "text", slice: PxInsets(3, 3, 3, 3), padding: PxInsets(5, 8, 5, 8)),
         "sendbutton": FrameDef(stateAliases: [.disabled: .clicked], padding: PxInsets(6, 0, 9.5, 0),
                                size: CGSize(width: 23, height: 29), shift: [.hovered: 1, .clicked: 3]),
