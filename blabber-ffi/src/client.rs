@@ -373,9 +373,9 @@ impl BlabberClient {
             let guard = self.node.lock().await;
             let node = require_node(&guard)?;
             let mut events = node.subscribe_events();
-            if let Some(endpoint) = node.endpoint.as_ref() {
-                endpoint.network_change().await;
-            }
+            // after a suspension the old connections are dead and iroh never
+            // re-dials them by itself
+            node.resync().await;
             let deadline = Instant::now() + Duration::from_secs(max_seconds.into());
             let mut online_since = node.snapshot().await.online.then(Instant::now);
             let mut last_activity = Instant::now();
@@ -404,6 +404,17 @@ impl BlabberClient {
                 }
             }
             Ok(node.snapshot().await.unread.into_iter().map(|id| id.to_string()).collect())
+        })
+    }
+
+    /// Reconnects to every known peer. Call when the app comes back to the
+    /// foreground: connections die while it's suspended, and nothing else
+    /// re-dials them. Returns quickly; the syncs run in the background.
+    pub fn resync(&self) -> FfiResult<()> {
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            require_node(&guard)?.resync().await;
+            Ok(())
         })
     }
 

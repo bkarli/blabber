@@ -601,6 +601,13 @@ public protocol BlabberClientProtocol: AnyObject, Sendable {
      */
     func renderVoiceFrames(count: UInt32)  -> [Float]
     
+    /**
+     * Reconnects to every known peer. Call when the app comes back to the
+     * foreground: connections die while it's suspended, and nothing else
+     * re-dials them. Returns quickly; the syncs run in the background.
+     */
+    func resync() throws 
+    
     func sendFile(spaceId: String, roomId: String, filename: String, mime: String, data: Data) throws 
     
     func sendImage(spaceId: String, roomId: String, filename: String, mime: String, data: Data) throws 
@@ -877,6 +884,17 @@ open func renderVoiceFrames(count: UInt32) -> [Float]  {
         FfiConverterUInt32.lower(count),$0
     )
 })
+}
+    
+    /**
+     * Reconnects to every known peer. Call when the app comes back to the
+     * foreground: connections die while it's suspended, and nothing else
+     * re-dials them. Returns quickly; the syncs run in the background.
+     */
+open func resync()throws   {try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_resync(self.uniffiClonePointer(),$0
+    )
+}
 }
     
 open func sendFile(spaceId: String, roomId: String, filename: String, mime: String, data: Data)throws   {try rustCallWithError(FfiConverterTypeBlabberError_lift) {
@@ -2604,6 +2622,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_render_voice_frames() != 28266) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_resync() != 27673) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_send_file() != 51267) {

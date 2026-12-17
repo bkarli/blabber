@@ -27,6 +27,8 @@ struct BlabberApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background && service.backgroundChecksEnabled { BackgroundRefresh.schedule() }
+            // connections died while suspended, and nothing re-dials them by itself
+            if phase == .active { service.resync() }
         }
         .backgroundTask(.appRefresh(BackgroundRefresh.taskId)) { [service] in
             await service.backgroundRefresh()

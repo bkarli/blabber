@@ -212,6 +212,13 @@ final class BlabberService: ObservableObject {
         backgroundChecksEnabled = false
     }
 
+    /// Reconnects to every peer after the app was suspended (its connections
+    /// are dead by then). Returns at once; syncing continues in the background.
+    func resync() {
+        guard case .loggedIn = session else { return }
+        Task { _ = try? await run({ [client] in try client.resync() }) }
+    }
+
     /// One background refresh: log in from the Keychain if there is no session,
     /// sync for a few seconds and update the unread rooms (and with them the badge).
     func backgroundRefresh() async {

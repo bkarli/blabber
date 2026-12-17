@@ -182,14 +182,25 @@ impl Node {
         let events = self.events.clone();
         self.presence_task = Some(tokio::spawn(async move {
             let mut ticker = tokio::time::interval(PRESENCE_POLL_INTERVAL);
+            let mut redial = tokio::time::interval_at(tokio::time::Instant::now() + REDIAL_INTERVAL, REDIAL_INTERVAL);
+            // after a suspension, one redial is enough, not one per missed tick
+            redial.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut relay = endpoint.home_relay_status();
             loop {
-                ticker.tick().await;
-                let online = relay.get().iter().any(RelayStatus::is_connected);
-                if presence.set_online(online) {
-                    let _ = events.send(AppEvent::OnlineChanged { online });
+                tokio::select! {
+                    _ = ticker.tick() => {
+                        let online = relay.get().iter().any(RelayStatus::is_connected);
+                        if presence.set_online(online) {
+                            let _ = events.send(AppEvent::OnlineChanged { online });
+                        }
+                        refresh_connections(&endpoint, &spaces, &presence, &events).await;
+                    }
+                    _ = redial.tick() => {
+                        for space in spaces.list() {
+                            space.redial_offline().await;
+                        }
+                    }
                 }
-                refresh_connections(&endpoint, &spaces, &presence, &events).await;
             }
         }));
         Ok(())
@@ -554,6 +565,19 @@ impl Node {
         Ok(())
     }
 
+    /// Reconnects after the network may have changed under us: app back in
+    /// the foreground, a background refresh, a network switch. Tells the
+    /// endpoint to re-check its network, then dials every known peer again on
+    /// every doc of every space.
+    pub async fn resync(&self) {
+        if let Some(endpoint) = self.endpoint.as_ref() {
+            endpoint.network_change().await;
+        }
+        for space in self.spaces.list() {
+            space.resync().await;
+        }
+    }
+
     pub fn subscribe_events(&self) -> broadcast::Receiver<AppEvent> {
         self.events.subscribe()
     }
@@ -784,6 +808,8 @@ impl Node {
 }
 
 const PRESENCE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+/// How often known peers without a live link are dialled again.
+const REDIAL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn collect_message_room(event: AppEvent, touched: &mut HashSet<(Uuid, Uuid)>) {
     if let AppEvent::NewMessage { space_id, room_id, .. } = event {

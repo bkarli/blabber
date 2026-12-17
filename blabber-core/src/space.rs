@@ -384,15 +384,66 @@ impl Space {
         let member = self.member_view(member, presence);
         let _ = events.send(AppEvent::MemberChanged { space_id: self.id, member });
         if let Some(peer) = peer {
-            let mut docs = vec![self.info.clone(), self.members.clone()];
-            for room in self.rooms.lock().await.iter() {
-                docs.push(room.messages.clone());
-                docs.push(room.media.clone());
+            self.sync_with(self.all_docs().await, vec![peer]).await;
+        }
+    }
+
+    /// Every doc of this space: info, members and each room's docs.
+    async fn all_docs(&self) -> Vec<Doc> {
+        let mut docs = vec![self.info.clone(), self.members.clone()];
+        for room in self.rooms.lock().await.iter() {
+            docs.push(room.messages.clone());
+            docs.push(room.media.clone());
+        }
+        for room in self.call_rooms.lock().await.iter() {
+            docs.push(room.call_log.clone());
+        }
+        docs
+    }
+
+    /// Every peer we could sync with: members and relays from the member
+    /// list, plus the peers iroh-docs remembers for the members doc (the only
+    /// ones a keyless relay knows, since it can't read the member list).
+    async fn known_peers(&self) -> Vec<EndpointId> {
+        let mut ids: HashSet<EndpointId> =
+            self.member_cache.lock().await.iter().filter_map(|m| self.peer(m)).map(|p| p.id).collect();
+        if let Ok(Some(remembered)) = self.members.get_sync_peers().await {
+            ids.extend(remembered.iter().filter_map(|bytes| EndpointId::from_bytes(bytes).ok()));
+        }
+        ids.into_iter().collect()
+    }
+
+    /// Dials every known peer again on every doc. A dropped connection
+    /// (app suspended, network switch, peer restarted) is never re-dialled by
+    /// iroh itself, and a failed sync is never retried, so after one of
+    /// those nothing syncs until somebody calls this.
+    pub(crate) async fn resync(&self) {
+        let peers: Vec<EndpointAddr> = self.known_peers().await.into_iter().map(EndpointAddr::new).collect();
+        for doc in self.all_docs().await {
+            // with no peers iroh-docs still dials the ones it remembers for this doc
+            if let Err(e) = doc.start_sync(peers.clone()).await {
+                eprintln!("[{}] failed to resync: {e:#}", self.name);
             }
-            for room in self.call_rooms.lock().await.iter() {
-                docs.push(room.call_log.clone());
-            }
-            self.sync_with(docs, vec![peer]).await;
+        }
+    }
+
+    /// The cheap periodic version of `resync`: dials, on the members doc
+    /// only, the known peers we have no live link to. Once one answers, its
+    /// `NeighborUp` makes `watch_presence` sync every other doc with it.
+    pub(crate) async fn redial_offline(&self) {
+        let online = self.online.lock().unwrap().clone();
+        let offline: Vec<EndpointAddr> = self
+            .known_peers()
+            .await
+            .into_iter()
+            .filter(|id| !online.contains(id))
+            .map(EndpointAddr::new)
+            .collect();
+        if offline.is_empty() {
+            return;
+        }
+        if let Err(e) = self.members.start_sync(offline).await {
+            eprintln!("[{}] failed to redial offline peers: {e:#}", self.name);
         }
     }
 
@@ -808,6 +859,11 @@ impl Space {
                     _ => return,
                 };
                 space.set_online(peer, online, &events, &presence).await;
+                if online {
+                    // A (re)connected peer: catch up on every other doc too,
+                    // whose own links may have dropped with the old connection.
+                    space.sync_with(space.all_docs().await, vec![EndpointAddr::new(peer)]).await;
+                }
             }
         })
         .await

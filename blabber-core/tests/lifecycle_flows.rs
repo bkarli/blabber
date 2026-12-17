@@ -735,7 +735,8 @@ fn space_of(event: &AppEvent) -> Option<Uuid> {
         | AppEvent::NewCallParticipant { space_id, .. }
         | AppEvent::CallParticipantLeft { space_id, .. }
         | AppEvent::SpaceAdded { space_id, .. }
-        | AppEvent::SpaceRemoved { space_id } => Some(*space_id),
+        | AppEvent::SpaceRemoved { space_id }
+        | AppEvent::RelayActivity { space_id, .. } => Some(*space_id),
         AppEvent::OnlineChanged { .. } | AppEvent::CallStateChanged { .. } => None,
     }
 }
