@@ -36,8 +36,8 @@ impl ApnsSender {
 
 impl PushSender for ApnsSender {
     async fn send(&self, platform: Platform, device_token: &str, payload: PushPayload) -> SendOutcome {
-        match platform {
-            Platform::Ios => {}
+        if platform != Platform::Ios {
+            return SendOutcome::Failed("the APNs sender only delivers to iOS".to_string());
         }
         let ids = Ids { space_id: payload.space_id.to_string(), room_id: payload.room_id.to_string() };
         // generic text: the app's notification service extension replaces it

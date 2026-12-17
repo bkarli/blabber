@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+# built by scripts/build-android-ffi.sh
+app/src/main/jniLibs/
+# Firebase project config (each operator brings their own)
+app/google-services.json

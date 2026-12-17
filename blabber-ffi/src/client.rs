@@ -418,11 +418,11 @@ impl BlabberClient {
 
     // -- push notifications --------------------------------------------------
 
-    /// Sets this device's APNs token (hex), or `None` to turn push off. The
-    /// token is registered with the push-enabled relays of every space, now
-    /// and whenever a space or relay is added; a previous token is
-    /// unregistered. Returns at once: the relays are contacted in the
-    /// background. Survives logins, but `logout` clears it.
+    /// Sets this device's push token (APNs hex on iOS, FCM on Android), or
+    /// `None` to turn push off. The token is registered with the push-enabled
+    /// relays of every space, now and whenever a space or relay is added; a
+    /// previous token is unregistered. Returns at once: the relays are
+    /// contacted in the background. Survives logins, but `logout` clears it.
     pub fn set_push_token(&self, token: Option<String>) {
         let token = push::normalize_token(token);
         let old = self.push.replace_token(token.clone());

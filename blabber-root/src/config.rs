@@ -98,6 +98,15 @@ pub struct Config {
 #[derive(Debug, Clone, Deserialize)]
 pub struct PushConfig {
     pub apns: Option<ApnsConfig>,
+    pub fcm: Option<FcmConfig>,
+}
+
+/// `[push.fcm]`: the Firebase project's service account, for Android.
+#[derive(Debug, Clone, Deserialize)]
+pub struct FcmConfig {
+    /// The service account JSON key (Firebase console → Project settings →
+    /// Service accounts → Generate new private key).
+    pub service_account: PathBuf,
 }
 
 /// `[push.apns]`: the operator's Apple token-auth key.

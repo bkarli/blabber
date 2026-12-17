@@ -19,15 +19,17 @@ use crate::space::Space;
 
 pub const PUSH_ALPN: &[u8] = b"blabber/push/1";
 
-/// Largest request or reply accepted, in bytes. APNs tokens are 64 hex chars.
+/// Largest request or reply accepted, in bytes. APNs tokens are 64 hex
+/// chars, FCM tokens about 160.
 pub const MAX_REQUEST: usize = 1024;
 pub const MAX_TOKEN_LEN: usize = 256;
 
-/// Where a device token is delivered. Android is a later addition.
+/// Where a device token is delivered: APNs for iOS, FCM for Android.
 /// Part of the wire format and of the relay's token store: append only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Platform {
     Ios,
+    Android,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

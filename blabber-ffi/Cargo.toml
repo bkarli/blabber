@@ -34,10 +34,13 @@ iroh = { workspace = true }
 # cpal-free PCM bridge that the native AVAudioEngine backend drives. Every other
 # target (host validation builds) stays audio-free, keeping the desktop and
 # headless stacks untouched.
-[target.'cfg(target_os = "ios")'.dependencies]
+#
+# Android uses the same bridge (`ios-voice` is the cpal-free mobile voice
+# feature; the Kotlin app drives it from AudioRecord/AudioTrack).
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
 blabber-core = { path = "../blabber-core", default-features = false, features = ["ios-voice"] }
 
-[target.'cfg(not(target_os = "ios"))'.dependencies]
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 blabber-core = { path = "../blabber-core", default-features = false }
 
 [dev-dependencies]

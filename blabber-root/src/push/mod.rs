@@ -8,10 +8,12 @@
 //! decrypts the message itself.
 //!
 //! The code is open; only the operator holding the Apple signing key
-//! (configured under `[push.apns]`) can deliver to the official app.
+//! (`[push.apns]`) or the Firebase service account (`[push.fcm]`) can
+//! deliver to the official apps.
 
 pub mod apns;
 pub mod dispatch;
+pub mod fcm;
 pub mod protocol;
 pub mod store;
 
@@ -52,6 +54,41 @@ pub trait PushSender: Send + Sync + 'static {
         device_token: &str,
         payload: PushPayload,
     ) -> impl Future<Output = SendOutcome> + Send;
+}
+
+/// Delivers each push through the service of its platform: APNs for iOS,
+/// FCM for Android. Either may be missing; its devices then get nothing.
+#[derive(Default)]
+pub struct Senders {
+    pub apns: Option<apns::ApnsSender>,
+    pub fcm: Option<fcm::FcmSender>,
+}
+
+impl Senders {
+    /// The senders configured under `[push]`; `None` if there are none.
+    pub fn from_config(config: &crate::config::PushConfig) -> Result<Option<Self>> {
+        let apns = config.apns.as_ref().map(apns::ApnsSender::new).transpose()?;
+        let fcm = config.fcm.as_ref().map(fcm::FcmSender::new).transpose()?;
+        if apns.is_none() && fcm.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(Self { apns, fcm }))
+    }
+}
+
+impl PushSender for Senders {
+    async fn send(&self, platform: Platform, device_token: &str, payload: PushPayload) -> SendOutcome {
+        match platform {
+            Platform::Ios => match &self.apns {
+                Some(apns) => apns.send(platform, device_token, payload).await,
+                None => SendOutcome::Failed("no [push.apns] configured for iOS devices".to_string()),
+            },
+            Platform::Android => match &self.fcm {
+                Some(fcm) => fcm.send(platform, device_token, payload).await,
+                None => SendOutcome::Failed("no [push.fcm] configured for Android devices".to_string()),
+            },
+        }
+    }
 }
 
 /// Push keys of the spaces this node relays, kept in step with the node.

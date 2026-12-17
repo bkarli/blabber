@@ -17,18 +17,18 @@ pub struct RootNode {
 impl RootNode {
     /// Loads (or creates) the identity, starts the node, reloads the spaces
     /// it already relays and attaches the config's invites. With the `push`
-    /// feature and a `[push.apns]` table, push notifications are enabled.
+    /// feature and a `[push.apns]` and/or `[push.fcm]` table, push
+    /// notifications are enabled.
     pub async fn start(config: &Config) -> Result<Self> {
-        let apns = config.push.as_ref().and_then(|push| push.apns.as_ref());
-
         #[cfg(feature = "push")]
-        if let Some(apns) = apns {
-            let sender = crate::push::apns::ApnsSender::new(apns)?;
-            return Self::start_with_push(config, sender).await;
+        if let Some(push) = &config.push {
+            if let Some(senders) = crate::push::Senders::from_config(push)? {
+                return Self::start_with_push(config, senders).await;
+            }
         }
         #[cfg(not(feature = "push"))]
-        if apns.is_some() {
-            eprintln!("warning: [push.apns] is configured, but this build has no `push` feature; ignoring it");
+        if config.push.as_ref().is_some_and(|push| push.apns.is_some() || push.fcm.is_some()) {
+            eprintln!("warning: [push] is configured, but this build has no `push` feature; ignoring it");
         }
 
         let node = Self::prepare(config)?;

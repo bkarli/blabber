@@ -1,8 +1,8 @@
 //! Push registration with the blind relays (blabber-root) of each space.
 //!
-//! A relay built with push sends a content-free "activity in room R of space
+//! A relay built with push sends (APNs for iOS, FCM for Android) a content-free "activity in room R of space
 //! S" notification to every device registered for S. The app registers its
-//! APNs token with every relay member of every space it is in, proving
+//! device token with every relay member of every space it is in, proving
 //! membership with the space's push key (see `blabber_core::push`).
 //!
 //! Registration is best effort and idempotent on the relay side: it runs when
@@ -30,7 +30,7 @@ pub(crate) type NodeSlot = Arc<TokioMutex<Option<Node>>>;
 
 #[derive(Default)]
 pub(crate) struct PushState {
-    /// This device's APNs token (lowercase hex), or `None` when push is off.
+    /// This device's push token (APNs or FCM), or `None` when push is off.
     token: StdMutex<Option<String>>,
     /// (space, relay) pairs the current token reached in this session.
     registered: StdMutex<HashSet<(Uuid, EndpointId)>>,
@@ -73,11 +73,18 @@ impl PushState {
     }
 }
 
-/// Normalizes a token from the app: APNs tokens are hex, the relay passes
-/// them on as given, so keep one canonical spelling.
+/// Which push service this build's tokens belong to.
+#[cfg(target_os = "android")]
+const PLATFORM: Platform = Platform::Android;
+#[cfg(not(target_os = "android"))]
+const PLATFORM: Platform = Platform::Ios;
+
+/// Normalizes a token from the app. APNs tokens are hex, so they get one
+/// canonical (lowercase) spelling; FCM tokens are case-sensitive and kept as is.
 pub(crate) fn normalize_token(token: Option<String>) -> Option<String> {
     token
-        .map(|t| t.trim().to_ascii_lowercase())
+        .map(|t| t.trim().to_string())
+        .map(|t| if t.chars().all(|c| c.is_ascii_hexdigit()) { t.to_ascii_lowercase() } else { t })
         .filter(|t| !t.is_empty() && t.len() <= blabber_core::push::MAX_TOKEN_LEN)
 }
 
@@ -119,7 +126,7 @@ pub(crate) async fn register(node: &NodeSlot, push: &PushState, only: Option<Uui
 
 async fn register_space(push: &PushState, endpoint: &Endpoint, space: &Space, token: &str) {
     // `None`: no push key for this space, nothing to prove membership with
-    let Some(request) = member_request(space, endpoint, token, Platform::Ios, true) else { return };
+    let Some(request) = member_request(space, endpoint, token, PLATFORM, true) else { return };
     for relay in relays_of(space).await {
         if !push.claim(token, space.id(), relay) {
             continue;
@@ -147,7 +154,7 @@ async fn register_space(push: &PushState, endpoint: &Endpoint, space: &Space, to
 pub(crate) async fn unregister(endpoint: &Endpoint, spaces: &[Space], token: &str) {
     let mut requests = tokio::task::JoinSet::new();
     for space in spaces {
-        let Some(request) = member_request(space, endpoint, token, Platform::Ios, false) else { continue };
+        let Some(request) = member_request(space, endpoint, token, PLATFORM, false) else { continue };
         for relay in relays_of(space).await {
             let endpoint = endpoint.clone();
             let request = request.clone();

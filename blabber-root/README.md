@@ -85,7 +85,8 @@ spaces/<display_name>/<space-uuid>/       synchronized space and room data
 ## Push notifications (optional)
 
 The default build relays only. Building with the `push` feature lets the
-node send iOS push notifications when new (still encrypted) messages arrive
+node send iOS (APNs) and Android (Firebase Cloud Messaging) push
+notifications when new (still encrypted) messages arrive
 in a space it relays:
 
 ```bash
@@ -101,7 +102,12 @@ key_id = "XXXXXXXXXX"
 team_id = "YYYYYYYYYY"
 topic = "com.example.blabber"                          # the app's bundle id
 sandbox = false                                        # true for development builds
+
+[push.fcm]
+service_account = "/etc/blabber-root/firebase-service-account.json"
 ```
+
+Either section can be left out; phones on that platform then get no pushes.
 
 How it works:
 - Phones register a device token per space over the iroh protocol
@@ -118,10 +124,17 @@ How it works:
   attached keeps the old one).
 - The source is open: anyone can build this, but only the holder of the Apple
   key for the app's bundle id can deliver notifications to that app.
-- A build without `push` ignores `[push.apns]` with a warning.
+- A build without `push` ignores `[push]` with a warning.
 - The iOS app (`topic = "com.tiberobo.blabber"`) registers once the user turns
   on Settings → Notifications, with every relay in the member list of each of
   its spaces, and unregisters on leaving a space or logging out. APNs keeps
   separate environments: TestFlight and App Store builds need `sandbox = false`,
   builds run from Xcode need `sandbox = true`. A token from the other
   environment is rejected as `BadDeviceToken`, and the relay then drops it.
+- The Android app registers its FCM token the same way. FCM needs a Firebase
+  project with an Android app for `com.tiberobo.blabber`: put its
+  `google-services.json` in `blabber-android/app/`, and give the relay a
+  service-account key (Firebase console → Project settings → Service accounts
+  → Generate new private key). The relay sends a data message with the space
+  and room ids at high priority, and the app shows the notification itself.
+  Tokens FCM reports as `UNREGISTERED` are removed.
