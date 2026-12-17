@@ -323,7 +323,7 @@ final class BlabberService: ObservableObject {
 
     private func dispatch(_ event: AppEventFfi) {
         switch event {
-        case .newMessage(let spaceId, let roomId, let message):
+        case .newMessage(_, let roomId, let message):
             var list = messagesByRoom[roomId] ?? []
             if !list.contains(where: { $0.id == message.id }) {
                 list.append(message)
