@@ -62,6 +62,10 @@ data_dir = {data_dir}
 # See blabber-root/README.md for the options.
 password_file = {password_file}
 
+# Most spaces this node relays at once; leave unset for no limit. Takes
+# effect on restart. Attaching past the limit is refused.
+# max_spaces = 50
+
 # Relay invite ticket strings to auto-join at startup and on SIGHUP reload.
 # Get one from the desktop app's "Get relay invite" action, not the regular
 # "Get invite" action, whose ticket carries the space's decryption key and
@@ -82,6 +86,32 @@ pub struct Config {
     pub password_file: PathBuf,
     #[serde(default)]
     pub invites: Vec<String>,
+    /// Slot limit; `None` (key absent) means unlimited.
+    #[serde(default)]
+    pub max_spaces: Option<usize>,
+    /// `[push]` table. Parsed in every build so one config works for both;
+    /// only a build with the `push` feature acts on it.
+    #[serde(default)]
+    pub push: Option<PushConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PushConfig {
+    pub apns: Option<ApnsConfig>,
+}
+
+/// `[push.apns]`: the operator's Apple token-auth key.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ApnsConfig {
+    /// The `.p8` signing key from the Apple developer account.
+    pub key_path: PathBuf,
+    pub key_id: String,
+    pub team_id: String,
+    /// The app's bundle id.
+    pub topic: String,
+    /// Use the APNs development environment.
+    #[serde(default)]
+    pub sandbox: bool,
 }
 
 fn default_display_name() -> String {
@@ -160,6 +190,31 @@ mod tests {
             config.invites,
             vec![tricky_invite, "second-ticket".to_string()]
         );
+    }
+
+    #[test]
+    fn loads_config_without_max_spaces() {
+        // a config written before max_spaces existed
+        let old = r#"
+display_name = "blabber-root"
+data_dir = "/var/lib/blabber-root"
+password_file = "/etc/blabber-root/password"
+invites = []
+"#;
+        let config: Config = toml::from_str(old).expect("pre-max_spaces config must parse");
+        assert_eq!(config.max_spaces, None);
+
+        let rendered = render_config(
+            "blabber-root",
+            Path::new("/var/lib/blabber-root"),
+            Path::new("/etc/blabber-root/password"),
+            &[],
+        );
+        let config: Config = toml::from_str(&rendered).expect("template must parse");
+        assert_eq!(config.max_spaces, None, "the template only has a commented-out example");
+
+        let limited: Config = toml::from_str(&format!("{old}\nmax_spaces = 3\n")).unwrap();
+        assert_eq!(limited.max_spaces, Some(3));
     }
 
     #[test]

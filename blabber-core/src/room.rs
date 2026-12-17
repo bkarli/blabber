@@ -265,7 +265,9 @@ impl Room {
         label: impl Into<String>,
         space_id: Uuid,
     ) -> Result<Option<JoinHandle<()>>> {
-        let Some(sealed) = &self.sealed else { return Ok(None) };
+        let Some(sealed) = &self.sealed else {
+            return self.watch_relay_activity(events, label, space_id).await.map(Some);
+        };
 
         self.cache.lock().await.clear();
 
@@ -288,5 +290,30 @@ impl Room {
             .await?;
 
         Ok(Some(handle))
+    }
+
+    /// Blind relay: emits `RelayActivity` for each new message entry another
+    /// peer syncs to us. Live inserts only, so existing history never fires;
+    /// the content stays encrypted and unread.
+    async fn watch_relay_activity(
+        &self,
+        events: broadcast::Sender<AppEvent>,
+        label: impl Into<String>,
+        space_id: Uuid,
+    ) -> Result<JoinHandle<()>> {
+        let room_id = self.id;
+        crate::sealed_doc::watch_doc(self.messages.clone(), label, move |event| {
+            let events = events.clone();
+            async move {
+                if let iroh_docs::engine::LiveEvent::InsertRemote { entry, .. } = event
+                    && entry.key().starts_with(MSG_PREFIX.as_bytes())
+                    && entry.content_len() > 0
+                {
+                    let author_id = entry.author().to_string();
+                    let _ = events.send(AppEvent::RelayActivity { space_id, room_id, author_id });
+                }
+            }
+        })
+        .await
     }
 }

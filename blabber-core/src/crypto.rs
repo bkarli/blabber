@@ -8,6 +8,12 @@ use zeroize::Zeroizing;
 
 const NONCE_LEN: usize = 12;
 
+/// The per-space key a member proves membership with when registering for
+/// push at a relay. One-way: it reveals nothing about the space key.
+pub fn derive_push_key(space_key: &[u8; 32]) -> [u8; 32] {
+    blake3::derive_key("blabber push v1", space_key)
+}
+
 /// function all encrypted blabber payloads are encrypted under.
 pub fn encrypt(key: &[u8; 32], plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
     let cipher = ChaCha20Poly1305::new(key.into());

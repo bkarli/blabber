@@ -1,16 +1,11 @@
-mod config;
-mod setup;
-
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
-use blabber_core::identity::Identity;
-use blabber_core::invite::RelayInvite;
-use blabber_core::node::Node;
+use anyhow::Result;
 use tokio::signal::unix::{signal, SignalKind};
-use zeroize::Zeroizing;
 
-use config::{Config, LoadOutcome};
+use blabber_root::config::{Config, LoadOutcome};
+use blabber_root::root_node::RootNode;
+use blabber_root::setup;
 
 const DEFAULT_CONFIG_PATH: &str = "/etc/blabber-root/config.toml";
 
@@ -35,41 +30,11 @@ async fn main() -> Result<()> {
         LoadOutcome::Loaded(config) => config,
     };
 
-    std::fs::create_dir_all(&config.data_dir)
-        .with_context(|| format!("creating data_dir {}", config.data_dir.display()))?;
+    let root = RootNode::start(&config).await?;
 
-    let password = read_password_file(&config.password_file)?;
+    run_until_shutdown(&root, &config_path).await?;
 
-    let identity_path = config.data_dir.join("identity.bin");
-    let identity = if identity_path.exists() {
-        Identity::load_from_disk(&identity_path, &password)
-            .context("failed to load identity (wrong password file contents?)")?
-    } else {
-        let identity = Identity::new(config.display_name.as_str());
-        identity
-            .store(&password, &identity_path)
-            .context("failed to persist newly created identity")?;
-        identity
-    };
-
-    let mut node = Node::new(identity);
-    node.run(&config.data_dir)
-        .await
-        .context("failed to start node (endpoint/gossip/blobs/docs/router)")?;
-
-    let loaded = node
-        .load_spaces()
-        .await
-        .context("failed to load previously known spaces")?;
-    println!("loaded {} previously known space(s)", loaded.len());
-
-    join_new_invites(&node, &config.invites).await;
-
-    log_events(&node);
-
-    run_until_shutdown(&node, &config_path).await?;
-
-    node.shutdown().await.context("failed to shut down cleanly")?;
+    root.shutdown().await?;
     println!("shutdown complete");
     Ok(())
 }
@@ -88,48 +53,7 @@ fn parse_config_flag(mut args: impl Iterator<Item = String>) -> PathBuf {
     }
 }
 
-fn read_password_file(path: &Path) -> Result<Zeroizing<String>> {
-    let raw = Zeroizing::new(
-        std::fs::read_to_string(path)
-            .with_context(|| format!("reading password file {}", path.display()))?,
-    );
-    Ok(Zeroizing::new(raw.trim_end_matches(['\n', '\r']).to_string()))
-}
-
-async fn join_new_invites(node: &Node, invites: &[String]) {
-    for ticket in invites {
-        if let Err(e) = try_join_invite(node, ticket).await {
-            eprintln!("failed to join invite (skipping): {e:#}");
-        }
-    }
-}
-
-async fn try_join_invite(node: &Node, ticket: &str) -> Result<()> {
-    let invite = RelayInvite::deserialize_invite(ticket.trim().to_string())?;
-
-    // joining is idempotent in core
-    if node.space(invite.space_id).is_ok() {
-        return Ok(());
-    }
-
-    let space = node.join_space_relay(invite).await?;
-
-    node.persist_space(&space).await?;
-
-    println!("joined space '{}' ({})", space.name(), space.id());
-    Ok(())
-}
-
-fn log_events(node: &Node) {
-    let mut rx = node.subscribe_events();
-    tokio::spawn(async move {
-        while let Ok(event) = rx.recv().await {
-            println!("event: {event:?}");
-        }
-    });
-}
-
-async fn run_until_shutdown(node: &Node, config_path: &Path) -> Result<()> {
+async fn run_until_shutdown(root: &RootNode, config_path: &Path) -> Result<()> {
     let mut sigterm = signal(SignalKind::terminate())?;
     let mut sighup = signal(SignalKind::hangup())?;
 
@@ -146,9 +70,7 @@ async fn run_until_shutdown(node: &Node, config_path: &Path) -> Result<()> {
             _ = sighup.recv() => {
                 println!("received SIGHUP, reloading config");
                 match Config::load_or_init(config_path) {
-                    Ok(LoadOutcome::Loaded(config)) => {
-                        join_new_invites(node, &config.invites).await;
-                    }
+                    Ok(LoadOutcome::Loaded(config)) => root.reload(&config).await,
                     Ok(LoadOutcome::TemplateWritten(_)) => {
                         eprintln!("config file disappeared; wrote a fresh template, but keeping running with existing spaces");
                     }

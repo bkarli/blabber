@@ -8,7 +8,10 @@ use iroh_docs::api::protocol::{AddrInfoOptions, ShareMode};
 use zeroize::{Zeroize, Zeroizing};
 
 const INVITE_MAGIC: u8 = 0x01;
-const RELAY_INVITE_MAGIC: u8 = 0x02;
+/// Relay invite carrying `push_key`.
+const RELAY_INVITE_MAGIC: u8 = 0x03;
+/// Relay invite from before push: still decoded, never written.
+const RELAY_INVITE_MAGIC_V1: u8 = 0x02;
 
 /// turns value into binary blob with one byte tag prefix.
 /// Used for both types of invites.
@@ -39,14 +42,18 @@ fn serialize_tagged<T: Serialize>(magic: u8, value: &T) -> Result<String> {
 
 /// turns pasted invites into raw bytes
 fn deserialize_tagged<T: for<'de> Deserialize<'de>>(magic: u8, data: impl Into<String>) -> Result<T> {
-    // the base32 text is the space key in another encoding.
+    untag_and_postcard(magic, &decode_base32(data)?)
+}
+
+/// base32 ticket text to tagged bytes. The text may be the space key in
+/// another encoding, so both copies are zeroized.
+fn decode_base32(data: impl Into<String>) -> Result<Zeroizing<Vec<u8>>> {
     let data = Zeroizing::new(data.into());
-    let tagged: Zeroizing<Vec<u8>> = Zeroizing::new(
+    Ok(Zeroizing::new(
         BASE32_NOPAD
             .decode(data.as_bytes())
             .map_err(|e| anyhow::anyhow!("invalid base32 invite: {e}"))?,
-    );
-    untag_and_postcard(magic, &tagged)
+    ))
 }
 
 /// storage path for on-disk invites. not for human sharing.
@@ -120,12 +127,51 @@ impl Invite {
 /// A read-only invite for a blind relay: no space_key field, so
 /// one can't be mistaken for (or upgraded into) a full member Invite
 /// tagged with a distinct magic byte so mixing the two up fails loudly.
+///
+/// Wire versions: `0x03` (current) carries `push_key`; `0x02` tickets from
+/// before push still decode, with `push_key: None` (push off for that space).
 #[derive(Serialize, Deserialize)]
 pub struct RelayInvite {
     pub space_id: Uuid,
     pub space_name: String,
     pub info_ticket: String,
     pub member_ticket: String,
+    /// One-way derivation of the space key (`crypto::derive_push_key`). Lets
+    /// the relay check that a push registration comes from a member; it
+    /// decrypts nothing.
+    pub push_key: Option<[u8; 32]>,
+}
+
+impl Drop for RelayInvite {
+    fn drop(&mut self) {
+        if let Some(key) = self.push_key.as_mut() {
+            key.zeroize();
+        }
+    }
+}
+
+/// The `0x02` wire layout, before `push_key` existed.
+#[derive(Deserialize)]
+struct RelayInviteV1 {
+    space_id: Uuid,
+    space_name: String,
+    info_ticket: String,
+    member_ticket: String,
+}
+
+/// Decodes a tagged relay invite of either wire version.
+fn untag_relay(tagged: &[u8]) -> Result<RelayInvite> {
+    if tagged.first() == Some(&RELAY_INVITE_MAGIC_V1) {
+        let v1: RelayInviteV1 = untag_and_postcard(RELAY_INVITE_MAGIC_V1, tagged)?;
+        return Ok(RelayInvite {
+            space_id: v1.space_id,
+            space_name: v1.space_name,
+            info_ticket: v1.info_ticket,
+            member_ticket: v1.member_ticket,
+            push_key: None,
+        });
+    }
+    untag_and_postcard(RELAY_INVITE_MAGIC, tagged)
 }
 
 impl RelayInvite {
@@ -143,6 +189,7 @@ impl RelayInvite {
             space_name: space.name().to_string(),
             info_ticket: info_ticket.to_string(),
             member_ticket: member_ticket.to_string(),
+            push_key: space.push_key(),
         })
     }
 
@@ -151,7 +198,7 @@ impl RelayInvite {
     }
 
     pub fn deserialize_invite(data: impl Into<String>) -> Result<Self> {
-        deserialize_tagged(RELAY_INVITE_MAGIC, data)
+        untag_relay(&decode_base32(data)?)
     }
 
     pub fn serialize_invite_encrypted(&self, key: &[u8; 32]) -> Result<Vec<u8>> {
@@ -159,6 +206,6 @@ impl RelayInvite {
     }
 
     pub fn deserialize_invite_encrypted(data: &[u8], key: &[u8; 32]) -> Result<Self> {
-        deserialize_tagged_encrypted(RELAY_INVITE_MAGIC, data, key)
+        untag_relay(&crypto::decrypt(key, data, &[])?)
     }
 }

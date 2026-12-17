@@ -23,6 +23,52 @@ pub enum Change {
     Deleted,
 }
 
+/// How to pick entries when reading a key prefix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scan {
+    /// The newest entry per key, whoever signed it.
+    LatestPerKey,
+    /// Only entries whose key is `<prefix><signing author>`. For prefixes where
+    /// each author writes only its own key (`member/`, `relay/`), so another
+    /// writer of the doc can't shadow that key with a newer entry.
+    OwnKeys,
+}
+
+/// True if `entry`'s key is `<prefix><the entry's signing author>`.
+pub(crate) fn signed_by_key_owner(entry: &Entry, prefix: &str) -> bool {
+    entry
+        .key()
+        .strip_prefix(prefix.as_bytes())
+        .is_some_and(|claimed| claimed == entry.author().to_string().as_bytes())
+}
+
+/// Entries under `prefix` picked by `scan`, deletion markers excluded.
+pub(crate) async fn scan_prefix(doc: &Doc, prefix: &str, scan: Scan) -> Result<Vec<Entry>> {
+    let mut result = Vec::new();
+    match scan {
+        Scan::LatestPerKey => {
+            let entries = doc.get_many(Query::single_latest_per_key().key_prefix(prefix)).await?;
+            let mut entries = std::pin::pin!(entries);
+            while let Some(entry) = entries.next().await {
+                result.push(entry?);
+            }
+        }
+        Scan::OwnKeys => {
+            // a doc keeps one entry per (author, key), so after the filter
+            // there is at most one entry per key
+            let entries = doc.get_many(Query::all().key_prefix(prefix)).await?;
+            let mut entries = std::pin::pin!(entries);
+            while let Some(entry) = entries.next().await {
+                let entry = entry?;
+                if signed_by_key_owner(&entry, prefix) {
+                    result.push(entry);
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
 #[derive(Clone)]
 pub struct SealedDoc {
     doc: Doc,
@@ -112,16 +158,13 @@ impl SealedDoc {
     }
 
     pub async fn get_all(&self, prefix: &str) -> Result<Vec<(Entry, Zeroizing<Vec<u8>>)>> {
-        let entries = self.doc
-            .get_many(Query::single_latest_per_key().key_prefix(prefix))
-            .await?;
+        self.get_all_with(prefix, Scan::LatestPerKey).await
+    }
 
-        let mut entries = std::pin::pin!(entries);
+    pub async fn get_all_with(&self, prefix: &str, scan: Scan) -> Result<Vec<(Entry, Zeroizing<Vec<u8>>)>> {
         let mut result = Vec::new();
 
-        while let Some(entry) = entries.next().await {
-            let entry = entry?;
-
+        for entry in scan_prefix(&self.doc, prefix, scan).await? {
             if entry.content_len() == 0 { // tombstone
                 continue;
             }
@@ -151,10 +194,25 @@ impl SealedDoc {
         F: Fn(Entry, Change) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
+        self.watch_with(label, prefix, Scan::LatestPerKey, on_change).await
+    }
+
+    /// Same as `watch`, with the initial scan of existing entries picked by `scan`.
+    pub async fn watch_with<F, Fut>(
+        &self,
+        label: impl Into<String>,
+        prefix: &'static str,
+        scan: Scan,
+        on_change: F,
+    ) -> Result<JoinHandle<()>>
+    where
+        F: Fn(Entry, Change) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
         let this = self.clone();
         let on_change = Arc::new(on_change);
 
-        watch_available(self.doc.clone(), self.blobs.clone(), label, prefix, move |entry| {
+        watch_available_with(self.doc.clone(), self.blobs.clone(), label, prefix, scan, move |entry| {
             let this = this.clone();
             let on_change = on_change.clone();
 
@@ -192,8 +250,25 @@ pub(crate) async fn watch_available<F, Fut>(
     label: impl Into<String>,
     prefix: &'static str,
     on_entry: F,
-) -> Result<JoinHandle<()>> 
-where 
+) -> Result<JoinHandle<()>>
+where
+    F: Fn(Entry) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    watch_available_with(doc, blobs, label, prefix, Scan::LatestPerKey, on_entry).await
+}
+
+/// Delivers existing entries (picked by `scan`), then live inserts, each once
+/// its content is available locally.
+pub(crate) async fn watch_available_with<F, Fut>(
+    doc: Doc,
+    blobs: FsStore,
+    label: impl Into<String>,
+    prefix: &'static str,
+    scan: Scan,
+    on_entry: F,
+) -> Result<JoinHandle<()>>
+where
     F: Fn(Entry) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
@@ -221,14 +296,9 @@ where
     .await?;
     
 
-    let entries = doc
-        .get_many(Query::single_latest_per_key().key_prefix(prefix))
-        .await?;
-
-    let mut entries = std::pin::pin!(entries);
-    // offer all entries to watcher
-    while let Some(entry) = entries.next().await {
-        watcher.offer(entry?).await;
+    // offer all existing entries to the watcher
+    for entry in scan_prefix(&doc, prefix, scan).await? {
+        watcher.offer(entry).await;
     }
     Ok(handle)
 }
