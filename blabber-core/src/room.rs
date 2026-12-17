@@ -103,7 +103,7 @@ impl Room {
         key: Option<Arc<Zeroizing<[u8; 32]>>>,
     ) -> Self {
         let sealed = key.map(|key| Sealed{
-            messages: SealedDoc::new(messages.clone(), key.clone(), blobs.clone(), id.clone()),
+            messages: SealedDoc::new(messages.clone(), key.clone(), blobs.clone(), id),
             media: SealedDoc::new(media.clone(), key, blobs, id)
         });
 
