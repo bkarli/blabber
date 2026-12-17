@@ -57,6 +57,9 @@ final class BlabberService: ObservableObject {
     @Published var pendingRoute: RouteRoom?
 
     private let client: BlabberClient
+    /// Calls play on the loudspeaker (true) or the earpiece (false). Remembered.
+    @Published var speakerOn: Bool = UserDefaults.standard.object(forKey: "speakerOn") as? Bool ?? true
+
     /// Native voice backend while in a call; `nil` otherwise.
     private var voice: VoiceEngine?
     /// True while a join is in flight, so a double tap can't start two calls.
@@ -491,11 +494,17 @@ final class BlabberService: ObservableObject {
         } catch { errorMessage = error.blabberMessage }
     }
 
+    func toggleSpeaker() {
+        speakerOn.toggle()
+        UserDefaults.standard.set(speakerOn, forKey: "speakerOn")
+        voice?.setSpeaker(speakerOn)
+    }
+
     private func startVoice() {
         stopVoice() // never two engines at once
         // UI-test screenshots only: no audio engine (and no mic prompt) on the simulator.
         if ["call", "pill"].contains(ProcessInfo.processInfo.environment["BLABBER_UITEST_SCREEN"]) { return }
-        let engine = VoiceEngine(client: client)
+        let engine = VoiceEngine(client: client, speakerOn: speakerOn)
         voice = engine
         engine.start { ok in
             if !ok { print("[voice] engine did not start (permission or audio error)") }

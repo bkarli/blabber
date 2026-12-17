@@ -43,15 +43,23 @@ struct CallFullscreenView: View {
 
             VStack {
                 Spacer()
-                HStack(spacing: 26) {
+                HStack(spacing: 18) {
                     PxButton(frame: "bigbutton", fill: false, action: { Task { await service.toggleMute() } }) {
                         PxIcon(call.muted ? "mic-off" : "mic", scale: 4.0 / 3.0,
                                color: call.muted ? Theme.destructive : Theme.foreground)
-                            .frame(width: 74)
+                            .frame(width: 58)
                     }
+                    // Loudspeaker (lit) or earpiece like a phone call (dimmed).
+                    PxButton(frame: "bigbutton", selected: service.speakerOn, fill: false,
+                             action: { service.toggleSpeaker() }) {
+                        PxIcon("volume-2", scale: 4.0 / 3.0,
+                               color: service.speakerOn ? Theme.foreground : Theme.mutedFg.opacity(0.5))
+                            .frame(width: 58)
+                    }
+                    .accessibilityLabel(service.speakerOn ? "Speaker on" : "Speaker off")
                     PxButton(frame: "bigbutton", fill: false, action: { Task { await service.leaveChannel() } }) {
                         PxIcon("phone-off", scale: 4.0 / 3.0, color: Theme.destructive)
-                            .frame(width: 74)
+                            .frame(width: 58)
                     }
                 }
                 .padding(.bottom, 14)
@@ -127,6 +135,12 @@ struct CallPillView: View {
                         Task { await service.toggleMute() }
                     }
                     .frame(width: 40, height: 40)
+                    PxIconButton(icon: "volume-2",
+                                 color: service.speakerOn ? Theme.foreground : Theme.mutedFg.opacity(0.5)) {
+                        service.toggleSpeaker()
+                    }
+                    .frame(width: 40, height: 40)
+                    .accessibilityLabel(service.speakerOn ? "Speaker on" : "Speaker off")
                     PxIconButton(icon: "phone-off", color: Theme.destructive) {
                         Task { await service.leaveChannel() }
                     }

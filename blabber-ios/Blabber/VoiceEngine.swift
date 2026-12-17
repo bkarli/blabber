@@ -19,12 +19,24 @@ final class VoiceEngine {
     /// Set by `stop()`; a start still waiting for mic permission then does nothing.
     private var cancelled = false
     private var observers: [NSObjectProtocol] = []
+    /// Loudspeaker (true) or earpiece like a phone call (false). Headphones
+    /// and Bluetooth always win over both.
+    private var speakerOn: Bool
+
+    init(client: BlabberClient, speakerOn: Bool) {
+        self.client = client
+        self.speakerOn = speakerOn
+    }
+
+    /// Switches between loudspeaker and earpiece during a call.
+    func setSpeaker(_ on: Bool) {
+        speakerOn = on
+        applyOutputRoute()
+    }
 
     /// The codec/mesh wire format: mono f32, 48 kHz.
     private let wireFormat = AVAudioFormat(
         commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
-
-    init(client: BlabberClient) { self.client = client }
 
     /// Requests mic permission, configures the session for VoIP, and starts
     /// capture + playback. `completion(true)` once audio is flowing.
@@ -75,10 +87,27 @@ final class VoiceEngine {
         #else
         let bluetooth: AVAudioSession.CategoryOptions = .allowBluetooth
         #endif
-        try session.setCategory(.playAndRecord, mode: .voiceChat,
-                                options: [bluetooth, .defaultToSpeaker])
+        // No `.defaultToSpeaker`: the earpiece is the base route, and
+        // `applyOutputRoute` switches to the loudspeaker when it's on.
+        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [bluetooth])
         sessionConfigured = true
         try session.setActive(true)
+        applyOutputRoute()
+    }
+
+    /// Loudspeaker or earpiece, unless headphones or Bluetooth are connected:
+    /// then audio stays on them. Re-applied after every route change, since
+    /// iOS drops the speaker override when the route changes.
+    private func applyOutputRoute() {
+        guard sessionConfigured else { return }
+        let session = AVAudioSession.sharedInstance()
+        let builtIn: Set<AVAudioSession.Port> = [.builtInReceiver, .builtInSpeaker]
+        let external = session.currentRoute.outputs.contains { !builtIn.contains($0.portType) }
+        do {
+            try session.overrideOutputAudioPort(speakerOn && !external ? .speaker : .none)
+        } catch {
+            print("[voice] couldn't switch the output: \(error)")
+        }
     }
 
     /// Wires mic → Rust and Rust → speaker for the current hardware format,
@@ -179,6 +208,15 @@ final class VoiceEngine {
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange,
                                             object: engine, queue: .main) { [weak self] _ in
             self?.restart(reactivateSession: false)
+        })
+
+        // Headphones in or out: keep the chosen speaker/earpiece mode. Our own
+        // override also posts this (reason .override); ignore that one.
+        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification,
+                                            object: session, queue: .main) { [weak self] note in
+            let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            guard let self, raw.flatMap(AVAudioSession.RouteChangeReason.init) != .override else { return }
+            self.applyOutputRoute()
         })
 
         // The media server crashed: every audio object must be set up again.
