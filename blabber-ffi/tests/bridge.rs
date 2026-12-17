@@ -102,6 +102,13 @@ fn input_is_validated() {
     assert!(a.client.create_room(uuid_str(), "room".into()).is_err());
     assert!(a.client.render_voice_frames(960).iter().all(|s| *s == 0.0));
     a.client.push_voice_frames(vec![0.5; 960]);
+    let err = a
+        .client
+        .create_identity(format!("a{}", "!".repeat(300)), "pw".into())
+        .unwrap_err();
+    assert!(err.to_string().contains("255"), "unexpected error: {err}");
+    assert_eq!(a.client.list_identities().unwrap(), vec!["Alice".to_string()]);
+    assert!(a.client.my_endpoint_id().is_ok());
 }
 
 fn uuid_str() -> String {

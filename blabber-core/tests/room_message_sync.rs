@@ -5,7 +5,7 @@
 use anyhow::Result;
 
 mod common;
-use common::make_node;
+use common::{make_node, wait_until_async};
 
 /// A room that exists before B joins is discovered by the initial pass of
 /// Space::watch, which calls Room::watch for it. Sanity check that
@@ -137,5 +137,39 @@ async fn room_created_after_join_syncs_messages() -> Result<()> {
     }
     assert!(saw_in_history, "B should also see the message via list_messages");
 
+    Ok(())
+}
+
+async fn message_count(node: &blabber_core::Node, space_id: uuid::Uuid, room_id: uuid::Uuid) -> usize {
+    let Ok(space) = node.space(space_id) else { return 0 };
+    let Ok(room) = space.room(room_id).await else { return 0 };
+    room.list_messages().await.map(|m| m.len()).unwrap_or(0)
+}
+
+#[tokio::test]
+async fn new_member_gets_room_messages_from_another_member_while_the_creator_is_offline() -> Result<()> {
+    let (alice, _dir_a) = make_node("OfflineCreatorAlice").await?;
+    let (carol, _dir_c) = make_node("OfflineCreatorCarol").await?;
+    let (dave, _dir_d) = make_node("OfflineCreatorDave").await?;
+
+    let space = alice.create_space("Offline Creator Space").await?;
+    let author = space.writable_author()?;
+    let room = space.create_room(&alice, author, "general").await?;
+    room.send_message(author, "sent before the creator left").await?;
+    let (space_id, room_id) = (space.id(), room.id);
+
+    carol.join_space(space.create_invite().await?).await?;
+    assert!(
+        wait_until_async(30_000, 200, || async { message_count(&carol, space_id, room_id).await > 0 }).await,
+        "Carol should sync the message from Alice"
+    );
+    let carol_invite = carol.space(space_id)?.create_invite().await?;
+    alice.shutdown().await?;
+
+    dave.join_space(carol_invite).await?;
+    assert!(
+        wait_until_async(30_000, 200, || async { message_count(&dave, space_id, room_id).await > 0 }).await,
+        "Dave should get the message from Carol while Alice is offline"
+    );
     Ok(())
 }

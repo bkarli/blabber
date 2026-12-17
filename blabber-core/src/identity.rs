@@ -49,6 +49,10 @@ impl Identity {
     }
 
     fn to_encrypted_bytes(&self, password: &str) -> Result<Vec<u8>> {
+        let name_bytes = self.display_name.as_bytes();
+        let name_len = u8::try_from(name_bytes.len())
+            .map_err(|_| anyhow!("Display name is too long (at most 255 bytes)"))?;
+
         let salt: [u8; SALT_LEN] = rand::rng().random();
         let nonce_bytes: [u8; NONCE_LEN] = rand::rng().random();
 
@@ -56,9 +60,8 @@ impl Identity {
         let cipher = ChaCha20Poly1305::new((&*key).into());
         let nonce = Nonce::from_slice(&nonce_bytes);
 
-        let name_bytes = self.display_name.as_bytes();
         let mut plaintext = Zeroizing::new(Vec::new());
-        plaintext.push(name_bytes.len() as u8);
+        plaintext.push(name_len);
         plaintext.extend_from_slice(name_bytes);
         plaintext.extend_from_slice(self.secret.as_bytes());
 
@@ -140,6 +143,30 @@ mod tests {
         let dir = tempfile::tempdir().expect("failed to create tempdir");
         let path = dir.path().join("test_identity.bin");
         let id = Identity::new("Alice");
+        id.store("SecurePassword", &path).unwrap();
+        let loaded = Identity::load_from_disk(&path, "SecurePassword").unwrap();
+        assert_eq!(id.display_name, loaded.display_name);
+        assert_eq!(id.secret.as_bytes(), loaded.secret.as_bytes());
+    }
+
+    #[test]
+    fn display_name_over_255_bytes_is_rejected_without_writing_a_file() {
+        let dir = tempfile::tempdir().expect("failed to create tempdir");
+        let path = dir.path().join("test_identity.bin");
+        let name = format!("a{}", "!".repeat(255));
+        assert_eq!(name.len(), 256);
+        let err = Identity::new(name).store("SecurePassword", &path).unwrap_err();
+        assert!(err.to_string().contains("255"), "unexpected error: {err:#}");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn display_name_of_exactly_255_multibyte_bytes_round_trips() {
+        let dir = tempfile::tempdir().expect("failed to create tempdir");
+        let path = dir.path().join("test_identity.bin");
+        let name = "€".repeat(85);
+        assert_eq!(name.len(), 255);
+        let id = Identity::new(name);
         id.store("SecurePassword", &path).unwrap();
         let loaded = Identity::load_from_disk(&path, "SecurePassword").unwrap();
         assert_eq!(id.display_name, loaded.display_name);

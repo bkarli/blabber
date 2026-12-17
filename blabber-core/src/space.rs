@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use iroh::EndpointId;
+use iroh::{EndpointAddr, EndpointId};
 use iroh_blobs::store::fs::FsStore;
 use iroh_docs::api::protocol::{AddrInfoOptions, ShareMode};
 use iroh_docs::api::Doc;
@@ -377,8 +377,38 @@ impl Space {
                 None => cache.push(member.clone()),
             }
         }
+        let peer = self.peer(&member);
         let member = self.member_view(member, presence);
         let _ = events.send(AppEvent::MemberChanged { space_id: self.id, member });
+        if let Some(peer) = peer {
+            let mut docs = vec![self.info.clone(), self.members.clone()];
+            for room in self.rooms.lock().await.iter() {
+                docs.push(room.messages.clone());
+                docs.push(room.media.clone());
+            }
+            for room in self.call_rooms.lock().await.iter() {
+                docs.push(room.call_log.clone());
+            }
+            self.sync_with(docs, vec![peer]).await;
+        }
+    }
+
+    fn peer(&self, member: &Member) -> Option<EndpointAddr> {
+        if self.author.is_some_and(|a| a.to_string() == member.author_id) {
+            return None;
+        }
+        member.endpoint_id.parse::<EndpointId>().ok().map(EndpointAddr::new)
+    }
+
+    async fn sync_with(&self, docs: Vec<Doc>, peers: Vec<EndpointAddr>) {
+        if peers.is_empty() {
+            return;
+        }
+        for doc in docs {
+            if let Err(e) = doc.start_sync(peers.clone()).await {
+                eprintln!("[{}] failed to sync with members: {e:#}", self.name);
+            }
+        }
     }
 
     pub async fn members(&self, presence: &Presence) -> Vec<MemberView> {
@@ -591,6 +621,8 @@ impl Space {
 
         self.rooms.lock().await.push(room.clone());
         self.watch_room(&room, events).await?;
+        let peers = self.member_cache.lock().await.iter().filter_map(|m| self.peer(m)).collect();
+        self.sync_with(vec![room.messages.clone(), room.media.clone()], peers).await;
 
         if self.sealed.is_some() {
             let _ = events.send(AppEvent::NewRoom {
@@ -618,6 +650,8 @@ impl Space {
 
         self.call_rooms.lock().await.push(room.clone());
         self.watch_call_room(&room, events).await?;
+        let peers = self.member_cache.lock().await.iter().filter_map(|m| self.peer(m)).collect();
+        self.sync_with(vec![room.call_log.clone()], peers).await;
 
         if self.sealed.is_some() {
             let _ = events.send(AppEvent::NewCallRoom {
