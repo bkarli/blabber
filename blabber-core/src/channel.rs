@@ -256,7 +256,6 @@ pub enum AddPeer {
     Refused,
 }
 
-///
 #[derive(Clone)]
 pub struct MeshVoiceChannel {
     connections: Arc<StdMutex<HashMap<String, Connection>>>,

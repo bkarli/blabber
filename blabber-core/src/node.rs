@@ -492,7 +492,7 @@ impl Node {
             // peers keep showing a ghost participant and every joiner dials it.
             if let Some(author) = space.author() {
                 for room in space.call_rooms.lock().await.clone() {
-                    if let Err(e) = room.clear_stale_membership(author, &blobs).await {
+                    if let Err(e) = room.clear_stale_membership(author, blobs).await {
                         eprintln!("failed to clear stale call presence in room {}: {e:#}", room.id);
                     }
                 }
