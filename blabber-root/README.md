@@ -38,7 +38,14 @@ never holds a decryption key and cannot read or write real content.
 
 - Add a space without restarting: append an invite ticket to `invites` in
   `config.toml`, then `sudo systemctl reload blabber-root`.
-- Restart (required after changing `display_name` or `password_file`):
+- Limit how many spaces the node relays: set `max_spaces = N` in
+  `config.toml` and restart. Attaching beyond the limit is refused (logged
+  for config invites).
+- Detaching a space (through the `SpaceManager` API in `src/space_manager.rs`)
+  stops relaying it, removes the relay from the members' list and deletes it
+  from `data_dir`. If its ticket is still in `invites`, it comes back on the
+  next reload or restart, so remove the ticket too.
+- Restart (required after changing `display_name`, `password_file` or `max_spaces`):
   `sudo systemctl restart blabber-root`.
 - Stop: `sudo systemctl stop blabber-root`.
 - Re-run `sudo blabber-root setup` any time to change settings; it detects
@@ -48,7 +55,7 @@ never holds a decryption key and cannot read or write real content.
 ## Reference
 
 `config.toml` fields (`--config <path>` to use a non-default location):
-`display_name`, `data_dir`, `password_file`, `invites` - see the comments
+`display_name`, `data_dir`, `password_file`, `invites`, `max_spaces` (optional) - see the comments
 `blabber-root setup` writes into the file itself.
 
 Manual password provisioning, if not using `blabber-root setup`:
@@ -74,3 +81,47 @@ identity.bin                              encrypted identity
 blobs/<display_name>/                     Iroh blob storage
 spaces/<display_name>/<space-uuid>/       synchronized space and room data
 ```
+
+## Push notifications (optional)
+
+The default build relays only. Building with the `push` feature lets the
+node send iOS push notifications when new (still encrypted) messages arrive
+in a space it relays:
+
+```bash
+cargo build -p blabber-root --release --features push
+```
+
+and add to `config.toml`:
+
+```toml
+[push.apns]
+key_path = "/etc/blabber-root/AuthKey_XXXXXXXXXX.p8"   # your Apple token-auth key
+key_id = "XXXXXXXXXX"
+team_id = "YYYYYYYYYY"
+topic = "com.example.blabber"                          # the app's bundle id
+sandbox = false                                        # true for development builds
+```
+
+How it works:
+- Phones register a device token per space over the iroh protocol
+  `blabber/push/1`, proving membership with a key that only members can derive
+  from the space key. The relay still can't decrypt anything.
+- A push carries only the space and room ids (`mutable-content`); the app
+  fetches and decrypts the message itself. The sender's own devices aren't
+  notified, and each device gets at most one push per room per 30 seconds.
+- Tokens live in `data_dir/push/tokens.bin` (mode 0600). Tokens APNs reports
+  as unregistered are removed.
+- Relay tickets made before push existed still work, but those spaces get no
+  pushes. To enable push for one, detach the space, then attach a fresh relay
+  ticket from a member (attaching a new ticket for a space that is already
+  attached keeps the old one).
+- The source is open: anyone can build this, but only the holder of the Apple
+  key for the app's bundle id can deliver notifications to that app.
+- A build without `push` ignores `[push.apns]` with a warning.
+- The iOS app (`topic = "com.tiberobo.blabber"`) registers once the user turns
+  on Settings → Notifications, with every relay in the member list of each of
+  its spaces, and unregisters on leaving a space or logging out. APNs keeps
+  separate environments: TestFlight and App Store builds need `sandbox = false`,
+  builds run from Xcode need `sandbox = true`. A token from the other
+  environment is rejected as `BadDeviceToken`, and the relay then drops it.

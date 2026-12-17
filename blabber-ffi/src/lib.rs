@@ -8,6 +8,7 @@
 mod client;
 mod dto;
 mod error;
+mod push;
 
 pub use client::{BlabberClient, EventListener};
 pub use dto::*;

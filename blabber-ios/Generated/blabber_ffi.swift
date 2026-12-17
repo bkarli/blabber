@@ -572,6 +572,9 @@ public protocol BlabberClientProtocol: AnyObject, Sendable {
     
     func login(displayName: String, password: String) throws  -> String
     
+    /**
+     * Logging out on purpose also stops push notifications for this identity.
+     */
     func logout() throws 
     
     func myEndpointId() throws  -> String
@@ -613,6 +616,15 @@ public protocol BlabberClientProtocol: AnyObject, Sendable {
     func setEventListener(listener: EventListener) 
     
     func setMuted(muted: Bool) throws  -> CallStateFfi?
+    
+    /**
+     * Sets this device's APNs token (hex), or `None` to turn push off. The
+     * token is registered with the push-enabled relays of every space, now
+     * and whenever a space or relay is added; a previous token is
+     * unregistered. Returns at once: the relays are contacted in the
+     * background. Survives logins, but `logout` clears it.
+     */
+    func setPushToken(token: String?) 
     
     func snapshot() throws  -> SnapshotFfi
     
@@ -812,6 +824,9 @@ open func login(displayName: String, password: String)throws  -> String  {
 })
 }
     
+    /**
+     * Logging out on purpose also stops push notifications for this identity.
+     */
 open func logout()throws   {try rustCallWithError(FfiConverterTypeBlabberError_lift) {
     uniffi_blabber_ffi_fn_method_blabberclient_logout(self.uniffiClonePointer(),$0
     )
@@ -920,6 +935,20 @@ open func setMuted(muted: Bool)throws  -> CallStateFfi?  {
         FfiConverterBool.lower(muted),$0
     )
 })
+}
+    
+    /**
+     * Sets this device's APNs token (hex), or `None` to turn push off. The
+     * token is registered with the push-enabled relays of every space, now
+     * and whenever a space or relay is added; a previous token is
+     * unregistered. Returns at once: the relays are contacted in the
+     * background. Survives logins, but `logout` clears it.
+     */
+open func setPushToken(token: String?)  {try! rustCall() {
+    uniffi_blabber_ffi_fn_method_blabberclient_set_push_token(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(token),$0
+    )
+}
 }
     
 open func snapshot()throws  -> SnapshotFfi  {
@@ -2562,7 +2591,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_blabber_ffi_checksum_method_blabberclient_login() != 45463) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_blabber_ffi_checksum_method_blabberclient_logout() != 37259) {
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_logout() != 15842) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_my_endpoint_id() != 59744) {
@@ -2593,6 +2622,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_set_muted() != 41047) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_set_push_token() != 46342) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_snapshot() != 46827) {

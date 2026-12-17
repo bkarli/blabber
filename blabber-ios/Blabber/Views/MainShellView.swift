@@ -32,6 +32,14 @@ struct MainShellView: View {
         .animation(.easeOut(duration: 0.2), value: service.call?.roomId)
         .animation(.easeOut(duration: 0.2), value: service.callMinimized)
         .task { await debugDeepLink() }
+        // a tapped notification: show that room on top of home
+        .onChange(of: service.pendingRoute, initial: true) { _, route in
+            guard let route else { return }
+            service.pendingRoute = nil
+            activeRoomBySpace[route.spaceId] = route.roomId
+            path = NavigationPath()
+            path.append(route)
+        }
     }
 
     /// UI-test deep links (`BLABBER_UITEST_SCREEN=home|settings|chat|members|call|pill`, or the

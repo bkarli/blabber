@@ -19,6 +19,7 @@
 		20D5667605F32BD7A5601A88 /* normal_divider_v.png in Resources */ = {isa = PBXBuildFile; fileRef = 4300933D0E4773D3E3EF265C /* normal_divider_v.png */; };
 		230B95BBE0A17661848DFB62 /* check.png in Resources */ = {isa = PBXBuildFile; fileRef = 502D0DB3D16D57D4F0D95520 /* check.png */; };
 		2AB38073D584C1BC6575B7EE /* mute.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 7712921D94183B802CD65C8C /* mute.mp3 */; };
+		2BD99A07995C366E98DDF04A /* PushNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51FADEDE6942F23C4EF1A132 /* PushNotifications.swift */; };
 		31B1DB64E2EFE91D342BF17A /* text_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = EC415264E7AB143DC03BD3BD /* text_normal.png */; };
 		33A01F4C619C93930BB9A842 /* plus.png in Resources */ = {isa = PBXBuildFile; fileRef = 3FFD95AB88D509F64BCEE585 /* plus.png */; };
 		35C886679E882C942B37725B /* MainShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F8087AF03BAC7E30DD94AB6 /* MainShellView.swift */; };
@@ -35,6 +36,7 @@
 		4F514C58E5F29D3ADD0F992F /* message-square.png in Resources */ = {isa = PBXBuildFile; fileRef = 4520847925625FAAE6336D50 /* message-square.png */; };
 		534ADD831E188464BB2A1609 /* chevron-up.png in Resources */ = {isa = PBXBuildFile; fileRef = 245411EC322782DBA64BE9B4 /* chevron-up.png */; };
 		54E32E5C19630B1B5BAAE621 /* unmute.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = D0393A94BEE05538DAA2814E /* unmute.mp3 */; };
+		573FA9624F1C972AF58B4AC9 /* BackgroundRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB203E48BDB6512FC3EA5DF8 /* BackgroundRefresh.swift */; };
 		5BEA6FC93BA0BAC07160F289 /* log-out.png in Resources */ = {isa = PBXBuildFile; fileRef = 9D0460D620BFDE7B6561B3AF /* log-out.png */; };
 		6AE75AC81277B2EEAC09186F /* server.png in Resources */ = {isa = PBXBuildFile; fileRef = 9EA6E29494F09FE0B04A8EB0 /* server.png */; };
 		6B283172EA1C65615D649FD7 /* segment_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = 3DCC46CE84D8CC3CAE2191F1 /* segment_normal.png */; };
@@ -64,7 +66,6 @@
 		BBF7D742B7B7B4008AEF28D3 /* selectlist_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = 0C89E694907A6855E8965CC6 /* selectlist_normal.png */; };
 		BC45D4BB1898C2F3866443E7 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80D6156E6B54386991C41C8C /* HomeView.swift */; };
 		C64DF5CB663FC033A36429D8 /* blabber_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FABA199F89BDF3FC4D6B7A2 /* blabber_ffi.swift */; };
-		30A409F0508AE90C3444CA7F /* BackgroundRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87A38051CAD3F22CD6E3F463 /* BackgroundRefresh.swift */; };
 		C78B02875BB4826DBD640C53 /* SoundPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DE9348994794F548DE90892 /* SoundPlayer.swift */; };
 		CCBAEBFD45DEC8ED739CBC3B /* send.png in Resources */ = {isa = PBXBuildFile; fileRef = 1F30F7C48785C3538F5CCEA9 /* send.png */; };
 		CCDA2CD228FE13B7D8ABA51C /* mic.png in Resources */ = {isa = PBXBuildFile; fileRef = 1B99AAB6B91A761659F1C3C1 /* mic.png */; };
@@ -98,7 +99,6 @@
 		1B99AAB6B91A761659F1C3C1 /* mic.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = mic.png; sourceTree = "<group>"; };
 		1BDF833CF9CC3FFEBBA1D6D8 /* button_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = button_normal.png; sourceTree = "<group>"; };
 		1BEC9B78D9EB13818EA91204 /* BlabberApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlabberApp.swift; sourceTree = "<group>"; };
-		87A38051CAD3F22CD6E3F463 /* BackgroundRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRefresh.swift; sourceTree = "<group>"; };
 		1DE9348994794F548DE90892 /* SoundPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundPlayer.swift; sourceTree = "<group>"; };
 		1F30F7C48785C3538F5CCEA9 /* send.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = send.png; sourceTree = "<group>"; };
 		23C565374BBDEAFC17A8DDBD /* BlabberFFI.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = BlabberFFI.xcframework; path = Generated/BlabberFFI.xcframework; sourceTree = "<group>"; };
@@ -122,6 +122,7 @@
 		502D0DB3D16D57D4F0D95520 /* check.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = check.png; sourceTree = "<group>"; };
 		50D56916B91D6E9F687F0580 /* BlabberService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlabberService.swift; sourceTree = "<group>"; };
 		51B101FDF75AC17B4C6F5905 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		51FADEDE6942F23C4EF1A132 /* PushNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushNotifications.swift; sourceTree = "<group>"; };
 		54FD51C08C8A2EA273AA6AD0 /* hash.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = hash.png; sourceTree = "<group>"; };
 		5E293B1F7773613F9D4A49A8 /* sendbutton_hovered.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = sendbutton_hovered.png; sourceTree = "<group>"; };
 		60E0A49849F340228AFD7064 /* chatsegment_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = chatsegment_normal.png; sourceTree = "<group>"; };
@@ -139,6 +140,7 @@
 		84C9370BF7C7DA1328FBBFB4 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		85F5CDBFC4A4D822EC0731CD /* phone-off.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "phone-off.png"; sourceTree = "<group>"; };
 		8CCA5CDF961DA8208D621E29 /* ghostbutton_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ghostbutton_normal.png; sourceTree = "<group>"; };
+		8E6DA0FEE05CC0E459FC0D85 /* Blabber.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Blabber.entitlements; sourceTree = "<group>"; };
 		913E147088AE17F5B80CA2FE /* square.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = square.png; sourceTree = "<group>"; };
 		933FF6234FA4ED41A0DBE4DC /* normal_divider_h.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = normal_divider_h.png; sourceTree = "<group>"; };
 		941EFC896C0006F9DB802340 /* paperclip.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = paperclip.png; sourceTree = "<group>"; };
@@ -152,6 +154,7 @@
 		B4979F42139AA2E528C878AF /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		B8FF7CD0AFF3108C7DF2A0E3 /* call-join.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "call-join.mp3"; sourceTree = "<group>"; };
 		BA6641C5E607BD3CC460FD1C /* PxIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PxIcon.swift; sourceTree = "<group>"; };
+		BB203E48BDB6512FC3EA5DF8 /* BackgroundRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRefresh.swift; sourceTree = "<group>"; };
 		BE4FF3C58571D1B662671A89 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		C140C1937585ED6327E7E76E /* button_pressed.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = button_pressed.png; sourceTree = "<group>"; };
 		C1768475B36B69DCF3EE3D1B /* Blabber.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Blabber.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -298,10 +301,12 @@
 			isa = PBXGroup;
 			children = (
 				FBAFACABC96D406F107FF69C /* Assets.xcassets */,
+				BB203E48BDB6512FC3EA5DF8 /* BackgroundRefresh.swift */,
+				8E6DA0FEE05CC0E459FC0D85 /* Blabber.entitlements */,
 				1BEC9B78D9EB13818EA91204 /* BlabberApp.swift */,
 				50D56916B91D6E9F687F0580 /* BlabberService.swift */,
 				BE4FF3C58571D1B662671A89 /* Info.plist */,
-				87A38051CAD3F22CD6E3F463 /* BackgroundRefresh.swift */,
+				51FADEDE6942F23C4EF1A132 /* PushNotifications.swift */,
 				1DE9348994794F548DE90892 /* SoundPlayer.swift */,
 				B0CBC6DD76A26E32BB737F08 /* Theme.swift */,
 				E77F02D444625DEE32F5DBD5 /* VoiceEngine.swift */,
@@ -485,6 +490,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				573FA9624F1C972AF58B4AC9 /* BackgroundRefresh.swift in Sources */,
 				045B504B2AE4D0BB7FA2A8A7 /* BlabberApp.swift in Sources */,
 				E185376CF6BD01AB3BFD531E /* BlabberService.swift in Sources */,
 				8F87B021C6A809F2AA7EB58D /* CallViews.swift in Sources */,
@@ -494,12 +500,12 @@
 				FCAA481CB02FE956C8D32B81 /* LoginView.swift in Sources */,
 				35C886679E882C942B37725B /* MainShellView.swift in Sources */,
 				4E002D50A7C041DB36329074 /* PixelFrame.swift in Sources */,
+				2BD99A07995C366E98DDF04A /* PushNotifications.swift in Sources */,
 				AEB812DCC8A2F93E4982F42C /* PxButton.swift in Sources */,
 				4314D290053B97098306C2C3 /* PxIcon.swift in Sources */,
 				EFF77F1ED8174B1D90B31750 /* PxTextField.swift in Sources */,
 				88419691AD54E389CBB5308A /* RootView.swift in Sources */,
 				EF3EED56FBAC17FB5C6FE6C5 /* SettingsDrawer.swift in Sources */,
-				30A409F0508AE90C3444CA7F /* BackgroundRefresh.swift in Sources */,
 				C78B02875BB4826DBD640C53 /* SoundPlayer.swift in Sources */,
 				39962D3FD2F44A98DD35F980 /* Theme.swift in Sources */,
 				9EEDF7EC072EF721099764AB /* VoiceEngine.swift in Sources */,
@@ -581,6 +587,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Blabber/Blabber.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_BITCODE = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -603,6 +610,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Blabber/Blabber.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_BITCODE = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;

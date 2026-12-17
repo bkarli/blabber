@@ -8,8 +8,7 @@ use iroh_blobs::store::fs::FsStore;
 use iroh_docs::api::protocol::{AddrInfoOptions, ShareMode};
 use iroh_docs::api::Doc;
 use iroh_docs::protocol::Docs;
-use iroh_docs::{AuthorId, DocTicket, Entry, engine::LiveEvent, store::Query};
-use n0_future::StreamExt;
+use iroh_docs::{AuthorId, DocTicket, Entry, engine::LiveEvent};
 use rand::prelude::*;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, Mutex};
@@ -21,7 +20,7 @@ use crate::call_rooms::CallRoom;
 use crate::invite::{Invite, RelayInvite};
 use crate::presence::{MemberView, Presence};
 use crate::room::Room;
-use crate::sealed_doc::{self, Change, SealedDoc};
+use crate::sealed_doc::{self, Change, Scan, SealedDoc};
 use crate::{AppEvent, Node};
 
 // Doc key prefixes. `member/`, `room/` and `callroom/` are sealed.
@@ -131,6 +130,9 @@ pub struct Space {
     key: Option<Arc<Zeroizing<[u8; 32]>>>,
     /// `None` for a blind relay.
     sealed: Option<Sealed>,
+    /// Push registration key: derived from `key` for members, carried by the
+    /// relay invite for relays (`None` for relays joined with a pre-push ticket).
+    push_key: Option<[u8; 32]>,
     /// A relay has an author too, used only to sign its cleartext presence entry.
     author: Option<AuthorId>,
     blobs: FsStore,
@@ -205,7 +207,7 @@ impl Space {
         let info = docs.import(invite.info_ticket.parse::<DocTicket>()?).await?;
         let members = docs.import(invite.member_ticket.parse::<DocTicket>()?).await?;
 
-        let space = Self::assemble(
+        let mut space = Self::assemble(
             docs,
             blobs,
             invite.space_id,
@@ -215,6 +217,7 @@ impl Space {
             None,
             Some(author),
         );
+        space.push_key = invite.push_key;
         space.insert_self_as_relay(author, endpoint_id, display_name.into()).await?;
         Ok(space)
     }
@@ -235,6 +238,7 @@ impl Space {
             info: SealedDoc::new(info.clone(), key.clone(), blobs.clone(), id),
             members: SealedDoc::new(members.clone(), key, blobs.clone(), id),
         });
+        let push_key = key.as_ref().map(|key| crate::crypto::derive_push_key(key));
 
         Self {
             id,
@@ -243,6 +247,7 @@ impl Space {
             members,
             key,
             sealed,
+            push_key,
             author,
             blobs,
             docs: docs.clone(),
@@ -311,8 +316,10 @@ impl Space {
     /// Remove yourself from the members doc. This writes a tombstone (an
     /// empty value under the same key) rather than deleting anything
     /// locally-only, so the departure reaches every peer syncing `members`.
+    /// A keyless relay announced itself under `relay/`, a member under `member/`.
     async fn remove_self_as_member(&self, author: AuthorId) -> Result<()> {
-        let key = format!("{MEMBER_PREFIX}{author}");
+        let prefix = if self.sealed.is_some() { MEMBER_PREFIX } else { RELAY_PREFIX };
+        let key = format!("{prefix}{author}");
         self.members.del(author, key.into_bytes()).await?;
         Ok(())
     }
@@ -342,7 +349,7 @@ impl Space {
         let mut members = Vec::new();
 
         if let Some(sealed) = &self.sealed {
-            for (entry, plaintext) in sealed.members.get_all(MEMBER_PREFIX).await? {
+            for (entry, plaintext) in sealed.members.get_all_with(MEMBER_PREFIX, Scan::OwnKeys).await? {
                 if let Some(member) = decode_member(&entry, MEMBER_PREFIX, &plaintext) {
                     members.push(member);
                 }
@@ -350,11 +357,7 @@ impl Space {
         }
 
         // cleartext relay presence, readable by anyone syncing this doc
-        let query = Query::single_latest_per_key().key_prefix(RELAY_PREFIX);
-        let entries = self.members.get_many(query).await?;
-        let mut entries = std::pin::pin!(entries);
-        while let Some(entry) = entries.next().await {
-            let entry = entry?;
+        for entry in sealed_doc::scan_prefix(&self.members, RELAY_PREFIX, Scan::OwnKeys).await? {
             if entry.content_len() == 0 {
                 continue; // tombstone: the relay stopped announcing itself
             }
@@ -743,7 +746,7 @@ impl Space {
         let space = self.clone();
         sealed
             .members
-            .watch(format!("{}/members", self.name), MEMBER_PREFIX, move |entry, change| {
+            .watch_with(format!("{}/members", self.name), MEMBER_PREFIX, Scan::OwnKeys, move |entry, change| {
                 let space = space.clone();
                 let events = events.clone();
                 let presence = presence.clone();
@@ -769,7 +772,7 @@ impl Space {
     async fn watch_relay_members(&self, events: broadcast::Sender<AppEvent>, presence: Presence) -> Result<JoinHandle<()>> {
         let space = self.clone();
         let label = format!("{}/relays", self.name);
-        sealed_doc::watch_available(self.members.clone(), self.blobs.clone(), label, RELAY_PREFIX, move |entry| {
+        sealed_doc::watch_available_with(self.members.clone(), self.blobs.clone(), label, RELAY_PREFIX, Scan::OwnKeys, move |entry| {
             let space = space.clone();
             let events = events.clone();
             let presence = presence.clone();
@@ -928,6 +931,11 @@ impl Space {
 
     pub fn key(&self) -> Option<Arc<Zeroizing<[u8; 32]>>> {
         self.key.clone()
+    }
+
+    /// The key push registrations for this space are authenticated with.
+    pub fn push_key(&self) -> Option<[u8; 32]> {
+        self.push_key
     }
 
     pub fn author(&self) -> Option<AuthorId> {

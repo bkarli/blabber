@@ -61,6 +61,8 @@ pub struct Node {
     presence_task: Option<JoinHandle<()>>,
     read: Arc<tokio::sync::Mutex<ReadState>>,
     read_task: Option<JoinHandle<()>>,
+    /// protocols added by the embedding binary, mounted by `create_router`
+    extra_protocols: Vec<(Vec<u8>, Box<dyn iroh::protocol::DynProtocolHandler>)>,
 }
 
 struct CurrentCall {
@@ -95,6 +97,7 @@ impl Node {
             presence_task: None,
             read: Arc::default(),
             read_task: None,
+            extra_protocols: Vec::new(),
         }
     }
 
@@ -299,14 +302,36 @@ impl Node {
             self.spaces.clone(),
         );
 
-        let router = Router::builder(endpoint)
+        let mut builder = Router::builder(endpoint)
             .accept(GOSSIP_ALPN, gossip)
             .accept(BLOBS_ALPN, BlobsProtocol::new(&blobs, None))
             .accept(DOCS_ALPN, docs)
-            .accept(crate::channel::CALL_ROOM_ALPN, call_room_protocol)
-            .spawn();
+            .accept(crate::channel::CALL_ROOM_ALPN, call_room_protocol);
+        for (alpn, handler) in std::mem::take(&mut self.extra_protocols) {
+            builder = builder.accept(alpn, handler);
+        }
 
-        self.router = Some(router);
+        self.router = Some(builder.spawn());
+        Ok(())
+    }
+
+    /// Mounts an extra protocol on this node's router, for binaries that
+    /// embed the node (e.g. blabber-root's push registration). Must be called
+    /// before `create_router` / `run`; the core ALPNs can't be replaced.
+    pub fn add_protocol(
+        &mut self,
+        alpn: impl AsRef<[u8]>,
+        handler: impl Into<Box<dyn iroh::protocol::DynProtocolHandler>>,
+    ) -> Result<()> {
+        if self.router.is_some() {
+            bail!("add_protocol must be called before the router is created");
+        }
+        let alpn = alpn.as_ref().to_vec();
+        let reserved: [&[u8]; 4] = [GOSSIP_ALPN, BLOBS_ALPN, DOCS_ALPN, crate::channel::CALL_ROOM_ALPN];
+        if reserved.contains(&alpn.as_slice()) {
+            bail!("ALPN {:?} is reserved by blabber-core", String::from_utf8_lossy(&alpn));
+        }
+        self.extra_protocols.push((alpn, handler.into()));
         Ok(())
     }
 

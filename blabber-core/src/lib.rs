@@ -28,6 +28,7 @@ pub mod room;
 pub mod storage;
 pub mod registry;
 pub mod presence;
+pub mod push;
 mod read_state;
 pub mod sound_effects;
 

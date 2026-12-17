@@ -48,6 +48,13 @@ final class BlabberService: ObservableObject {
     @Published var online = false
     /// Whether this identity may be logged in in the background to check for messages.
     @Published var backgroundChecksEnabled = false
+    /// Whether this identity gets push notifications from the space relays.
+    @Published var pushEnabled = false
+    /// The room on screen, so its notifications aren't shown as banners.
+    @Published private(set) var activeRoomId: String?
+    /// A room to open, set by tapping a notification; `MainShellView` opens it
+    /// once the room is known.
+    @Published var pendingRoute: RouteRoom?
 
     private let client: BlabberClient
     /// Native voice backend while in a call; `nil` otherwise.
@@ -60,6 +67,10 @@ final class BlabberService: ObservableObject {
     private let work = DispatchQueue(label: "com.blabber.ffi", qos: .userInitiated)
     /// While non-nil, incoming events are queued until the initial snapshot is applied.
     private var eventQueue: [AppEventFfi]? = nil
+    /// This device's APNs token, once iOS handed it over.
+    private var deviceToken: String?
+    /// A notification tapped before the room list was loaded.
+    private var pendingTarget: (spaceId: String, roomId: String)?
 
     init() throws {
         let support = try FileManager.default.url(
@@ -106,6 +117,7 @@ final class BlabberService: ObservableObject {
             await initializeSession()
             backgroundChecksEnabled = BackgroundCredentials.storedName() == display
             session = .loggedIn(name: display)
+            await syncPush()
         } catch {
             errorMessage = error.blabberMessage
             session = .loggedOut
@@ -120,6 +132,7 @@ final class BlabberService: ObservableObject {
             displayName = display
             await initializeSession()
             session = .loggedIn(name: display)
+            await syncPush()
         } catch {
             errorMessage = error.blabberMessage
             session = .loggedOut
@@ -139,6 +152,7 @@ final class BlabberService: ObservableObject {
     func deleteIdentity() async throws {
         let name = displayName
         forgetBackgroundCredentials()
+        UserDefaults.standard.removeObject(forKey: Self.pushKey(name))
         try? await run { [client] in try client.logout() }
         resetState()
         session = .loggedOut
@@ -159,13 +173,15 @@ final class BlabberService: ObservableObject {
         let pending = eventQueue ?? []
         eventQueue = nil
         for e in pending { dispatch(e) }
+        resolvePendingTarget()
     }
 
     private func resetState() {
         spaces = []; roomsBySpace = [:]; channelsBySpace = [:]; membersBySpace = [:]
         messagesByRoom = [:]; unreadRoomIds = []; participantsByRoom = [:]
         call = nil; online = false; eventQueue = nil; displayName = ""
-        backgroundChecksEnabled = false
+        backgroundChecksEnabled = false; pushEnabled = false
+        activeRoomId = nil; pendingRoute = nil
     }
 
     // MARK: - Background checks
@@ -209,6 +225,63 @@ final class BlabberService: ObservableObject {
         if let unread = try? await run({ [client] in try client.refreshUnread(maxSeconds: seconds) }) {
             unreadRoomIds = Set(unread)
         }
+    }
+
+    // MARK: - Push notifications
+
+    private static func pushKey(_ name: String) -> String { "pushEnabled.\(name)" }
+
+    /// Turns on notifications for the logged-in identity: asks iOS for
+    /// permission, then registers with APNs; the token goes to the relays
+    /// once it arrives (`pushTokenArrived`).
+    func enablePush() async throws {
+        guard await PushNotifications.requestAuthorization() else {
+            throw BlabberError.Message(message: "Allow notifications for Blabber in the iOS Settings app first")
+        }
+        UserDefaults.standard.set(true, forKey: Self.pushKey(displayName))
+        pushEnabled = true
+        if let deviceToken { setPushToken(deviceToken) }
+        UIApplication.shared.registerForRemoteNotifications()
+    }
+
+    /// Stops notifications for the logged-in identity: the relays forget this device.
+    func disablePush() {
+        UserDefaults.standard.set(false, forKey: Self.pushKey(displayName))
+        pushEnabled = false
+        setPushToken(nil)
+    }
+
+    /// After login: re-registers if this identity has push on. iOS hands out
+    /// the token on every launch (it can change), see `pushTokenArrived`.
+    private func syncPush() async {
+        pushEnabled = UserDefaults.standard.bool(forKey: Self.pushKey(displayName))
+        guard pushEnabled, await PushNotifications.isAuthorized() else { return }
+        if let deviceToken { setPushToken(deviceToken) }
+        UIApplication.shared.registerForRemoteNotifications()
+    }
+
+    func pushTokenArrived(_ token: String) {
+        deviceToken = token
+        guard case .loggedIn = session, pushEnabled else { return }
+        setPushToken(token)
+    }
+
+    /// Returns at once; the client contacts the relays in the background.
+    private func setPushToken(_ token: String?) {
+        work.async { [client] in client.setPushToken(token: token) }
+    }
+
+    /// A tapped notification: open its room now, or once it is loaded.
+    func openFromNotification(spaceId: String, roomId: String) {
+        pendingTarget = (spaceId, roomId)
+        resolvePendingTarget()
+    }
+
+    private func resolvePendingTarget() {
+        guard let target = pendingTarget, case .loggedIn = session,
+              let room = rooms(target.spaceId).first(where: { $0.id == target.roomId }) else { return }
+        pendingTarget = nil
+        pendingRoute = RouteRoom(spaceId: target.spaceId, roomId: room.id, name: room.name)
     }
 
     private func applySnapshot(_ snap: SnapshotFfi) {
@@ -262,6 +335,7 @@ final class BlabberService: ObservableObject {
             membersBySpace[spaceId]?.removeAll { $0.authorId == authorId }
         case .newRoom(let spaceId, let roomId, let roomName):
             addRoom(&roomsBySpace, spaceId, roomId, roomName)
+            resolvePendingTarget()
         case .newCallRoom(let spaceId, let roomId, let roomName):
             addRoom(&channelsBySpace, spaceId, roomId, roomName)
         case .newCallParticipant(_, let roomId, let endpointId):
@@ -368,6 +442,7 @@ final class BlabberService: ObservableObject {
     }
 
     func setActiveRoom(spaceId: String?, roomId: String?) async {
+        activeRoomId = roomId
         try? await run { [client] in try client.setActiveRoom(spaceId: spaceId, roomId: roomId) }
     }
 

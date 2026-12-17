@@ -25,6 +25,8 @@ anyhow = { workspace = true }
 thiserror = "2"
 uuid = { workspace = true }
 zeroize = { workspace = true }
+# push registration talks to the relays directly (endpoint ids, connections)
+iroh = { workspace = true }
 
 # blabber-core is always built WITHOUT its cpal-based `audio` feature (so the
 # Rust side cross-compiles for iOS without the AudioToolbox SDK). Only the iOS

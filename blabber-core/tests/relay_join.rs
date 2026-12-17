@@ -152,3 +152,189 @@ async fn relay_discovers_room_created_after_it_joined() -> Result<()> {
 
     Ok(())
 }
+
+/// Counts entries in `space`'s members doc signed by `author` under `prefix`,
+/// tombstones included: proves a shadowing write has synced before asserting.
+async fn entries_by(space: &blabber_core::space::Space, author: iroh_docs::AuthorId, prefix: &str) -> usize {
+    let query = iroh_docs::store::Query::all().author(author).key_prefix(prefix).include_empty();
+    let Ok(entries) = space.members.get_many(query).await else { return 0 };
+    let mut entries = std::pin::pin!(entries);
+    let mut count = 0;
+    while let Some(entry) = entries.next().await {
+        if entry.is_ok() {
+            count += 1;
+        }
+    }
+    count
+}
+
+#[tokio::test]
+async fn relay_cannot_shadow_member_entries() -> Result<()> {
+    let (node_a, _dir_a) = make_node("ShadowAlice").await?;
+    let (node_c, _dir_c) = make_node("ShadowCarol").await?;
+    let (node_relay, _dir_relay) = make_node("ShadowRelay").await?;
+    let (node_b, _dir_b) = make_node("ShadowBob").await?;
+
+    let space_a = node_a.create_space("Shadow Space").await?;
+    let alice = space_a.author().unwrap();
+    let space_c = node_c.join_space(space_a.create_invite().await?).await?;
+    let carol = space_c.author().unwrap();
+
+    let space_relay = node_relay.join_space_relay(space_a.create_relay_invite().await?).await?;
+    let relay = space_relay.author().unwrap();
+
+    // the relay overwrites Alice's key with junk and Carol's with a tombstone,
+    // both signed by its own author and newer than the real entries
+    space_relay
+        .members
+        .set_bytes(relay, format!("member/{alice}").into_bytes(), b"x".to_vec())
+        .await?;
+    space_relay.members.del(relay, format!("member/{carol}").into_bytes()).await?;
+
+    let space_b = node_b.join_space(space_a.create_invite().await?).await?;
+
+    let synced = common::wait_until_async(15_000, 100, || async {
+        entries_by(&space_b, relay, "member/").await >= 2
+    })
+    .await;
+    assert!(synced, "Bob never received the relay's shadowing entries; the test would prove nothing");
+
+    let alice_s = alice.to_string();
+    let carol_s = carol.to_string();
+    let sees_both = common::wait_until_async(10_000, 100, || async {
+        let members = space_b.list_members().await.unwrap_or_default();
+        members.iter().any(|m| m.author_id == alice_s) && members.iter().any(|m| m.author_id == carol_s)
+    })
+    .await;
+    assert!(sees_both, "a relay-signed entry under member/<author> must not hide that member");
+
+    // the initial scan of a (re)started watcher must deliver both members too
+    let (tx, mut rx) = tokio::sync::broadcast::channel(256);
+    space_b.watch(tx, node_b.presence().clone()).await?;
+    let mut seen = std::collections::HashSet::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while seen.len() < 2 {
+        let Ok(Ok(event)) = tokio::time::timeout_at(deadline, rx.recv()).await else { break };
+        if let blabber_core::AppEvent::MemberChanged { member, .. } = event
+            && (member.member.author_id == alice_s || member.member.author_id == carol_s)
+        {
+            seen.insert(member.member.author_id.clone());
+        }
+    }
+    assert_eq!(seen.len(), 2, "the watcher's initial scan must emit MemberChanged for Alice and Carol");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn relay_cannot_shadow_another_relay() -> Result<()> {
+    let (node_a, _dir_a) = make_node("ShadowRelayAlice").await?;
+    let (node_r1, _dir_r1) = make_node("ShadowRelayOne").await?;
+    let (node_r2, _dir_r2) = make_node("ShadowRelayTwo").await?;
+
+    let space_a = node_a.create_space("Shadow Relay Space").await?;
+    let space_r1 = node_r1.join_space_relay(space_a.create_relay_invite().await?).await?;
+    let r1 = space_r1.author().unwrap();
+    let r1_s = r1.to_string();
+
+    let sees_r1 = common::wait_until_async(15_000, 100, || async {
+        space_a.list_members().await.unwrap_or_default().iter().any(|m| m.author_id == r1_s)
+    })
+    .await;
+    assert!(sees_r1, "Alice should see the first relay before the attack");
+
+    let space_r2 = node_r2.join_space_relay(space_a.create_relay_invite().await?).await?;
+    let r2 = space_r2.author().unwrap();
+    space_r2
+        .members
+        .set_bytes(r2, format!("relay/{r1}").into_bytes(), b"x".to_vec())
+        .await?;
+
+    let synced = common::wait_until_async(15_000, 100, || async {
+        entries_by(&space_a, r2, "relay/").await >= 2 // its own presence + the shadow
+    })
+    .await;
+    assert!(synced, "Alice never received the second relay's shadowing entry");
+
+    let members = space_a.list_members().await?;
+    assert!(
+        members.iter().any(|m| m.author_id == r1_s),
+        "another relay's entry under relay/<author> must not hide the first relay"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn relay_leave_removes_presence() -> Result<()> {
+    let (node_a, _dir_a) = make_node("RelayLeaveAlice").await?;
+    let (node_relay, _dir_relay) = make_node("RelayLeaveRelay").await?;
+
+    let space_a = node_a.create_space("Relay Leave Space").await?;
+    let space_relay = node_relay.join_space_relay(space_a.create_relay_invite().await?).await?;
+    let relay_s = space_relay.author().unwrap().to_string();
+
+    let has_relay = || async {
+        space_a.list_members().await.unwrap_or_default().iter().any(|m| m.author_id == relay_s)
+    };
+    assert!(common::wait_until_async(15_000, 100, has_relay).await, "Alice should see the relay first");
+
+    node_relay.leave_space(space_a.id()).await?;
+
+    let gone = common::wait_until_async(15_000, 100, || async { !has_relay().await }).await;
+    assert!(gone, "after the relay leaves, members must no longer list it");
+    Ok(())
+}
+
+#[tokio::test]
+async fn relay_gets_members_push_key() -> Result<()> {
+    let (node_a, _dir_a) = make_node("PushKeyAlice").await?;
+    let (node_relay, _dir_relay) = make_node("PushKeyRelay").await?;
+
+    let space_a = node_a.create_space("Push Key Space").await?;
+    let space_relay = node_relay.join_space_relay(space_a.create_relay_invite().await?).await?;
+
+    assert!(space_a.push_key().is_some(), "a member derives a push key from the space key");
+    assert_eq!(space_relay.push_key(), space_a.push_key(), "the relay invite carries the member-side push key");
+    assert_ne!(space_a.push_key().map(|k| k.to_vec()), space_a.key().map(|k| k.to_vec()), "push key must not be the space key");
+    Ok(())
+}
+
+#[tokio::test]
+async fn relay_emits_one_activity_event_per_new_message() -> Result<()> {
+    let (node_a, _dir_a) = make_node("ActivityAlice").await?;
+    let (node_relay, _dir_relay) = make_node("ActivityRelay").await?;
+
+    let space_a = node_a.create_space("Activity Space").await?;
+    let author_a = space_a.author().unwrap();
+    let room_a = space_a.create_room(&node_a, author_a, "general").await?;
+    room_a.send_message(author_a, "history, sent before the relay joined").await?;
+
+    let mut rx = node_relay.subscribe_events();
+    let space_relay = node_relay.join_space_relay(space_a.create_relay_invite().await?).await?;
+    let discovered = common::wait_until_async(15_000, 100, || async {
+        space_relay.rooms.lock().await.iter().any(|r| r.id == room_a.id)
+    })
+    .await;
+    assert!(discovered, "relay never discovered the room");
+
+    // let the initial sync of the history settle, then drop what it produced
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    while rx.try_recv().is_ok() {}
+
+    room_a.send_message(author_a, "new").await?;
+
+    let mut activity = Vec::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while let Ok(Ok(event)) = tokio::time::timeout_at(deadline, rx.recv()).await {
+        if let blabber_core::AppEvent::RelayActivity { space_id, room_id, author_id } = event {
+            activity.push((space_id, room_id, author_id));
+        }
+    }
+    assert_eq!(
+        activity,
+        vec![(space_a.id(), room_a.id, author_a.to_string())],
+        "exactly one RelayActivity for the one new message"
+    );
+    Ok(())
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Push notifications from the space relays (blabber-root with `push`).
+	     Xcode signs development builds against the APNs sandbox and switches
+	     this to production when exporting for TestFlight / the App Store. -->
+	<key>aps-environment</key>
+	<string>development</string>
+</dict>
+</plist>

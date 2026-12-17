@@ -26,6 +26,7 @@ use zeroize::Zeroizing;
 
 use crate::dto::*;
 use crate::error::{BlabberError, FfiResult};
+use crate::push::{self, NodeSlot, PushState};
 
 /// Foreign (Swift) implementation receives every `AppEvent` from the active
 /// node. Mirrors the Tauri `app-event` emitter.
@@ -40,7 +41,10 @@ pub struct BlabberClient {
     /// Root directory for all per-identity data (passed in from Swift; the iOS
     /// app's Application Support directory).
     data_dir: PathBuf,
-    node: TokioMutex<Option<Node>>,
+    /// Shared with background tasks (push registration) that outlive a call.
+    node: NodeSlot,
+    /// This device's push token and which relays already have it.
+    push: Arc<PushState>,
     /// Forwards the running node's events to the foreign listener. Aborted when
     /// the session ends.
     event_bridge: StdMutex<Option<JoinHandle<()>>>,
@@ -124,7 +128,8 @@ impl BlabberClient {
         Ok(Arc::new(Self {
             rt,
             data_dir,
-            node: TokioMutex::new(None),
+            node: Arc::new(TokioMutex::new(None)),
+            push: Arc::default(),
             event_bridge: StdMutex::new(None),
             listener: StdMutex::new(None),
             #[cfg(ios_voice)]
@@ -196,13 +201,16 @@ impl BlabberClient {
         Identity::load_from_disk(&path, &password).is_ok()
     }
 
+    /// Logging out on purpose also stops push notifications for this identity.
     pub fn logout(&self) -> FfiResult<()> {
         let node = self.block_on(async { self.node.lock().await.take() });
+        self.block_on(self.forget_push(node.as_ref()));
         self.block_on(self.end_session(node))
     }
 
     pub fn delete_identity(&self, display_name: String) -> FfiResult<()> {
         let node = self.block_on(async { self.node.lock().await.take() });
+        self.block_on(self.forget_push(node.as_ref()));
         self.block_on(self.end_session(node))?;
 
         let display_name = display_name.trim();
@@ -251,6 +259,11 @@ impl BlabberClient {
     pub fn leave_space(&self, space_id: String) -> FfiResult<()> {
         let space_id = parse_uuid(&space_id)?;
         self.block_on(async {
+            // while we are still a member: the proof needs the space's push key
+            if let Some(token) = self.push.token() {
+                push::unregister_session(&self.node, Some(space_id), &token).await;
+            }
+            self.push.forget(Some(space_id));
             let guard = self.node.lock().await;
             let result = require_node(&guard)?.leave_space(space_id).await;
             // leaving the space may have ended our call in it
@@ -401,6 +414,26 @@ impl BlabberClient {
             let endpoint = node.endpoint.as_ref().ok_or("Endpoint not created yet")?;
             Ok(endpoint.id().to_string())
         })
+    }
+
+    // -- push notifications --------------------------------------------------
+
+    /// Sets this device's APNs token (hex), or `None` to turn push off. The
+    /// token is registered with the push-enabled relays of every space, now
+    /// and whenever a space or relay is added; a previous token is
+    /// unregistered. Returns at once: the relays are contacted in the
+    /// background. Survives logins, but `logout` clears it.
+    pub fn set_push_token(&self, token: Option<String>) {
+        let token = push::normalize_token(token);
+        let old = self.push.replace_token(token.clone());
+        let node = self.node.clone();
+        let push = self.push.clone();
+        self.rt.spawn(async move {
+            if let Some(old) = old.filter(|old| Some(old) != token.as_ref()) {
+                push::unregister_session(&node, None, &old).await;
+            }
+            push::register(&node, &push, None).await;
+        });
     }
 
     // -- media (bytes in/out; iOS supplies bytes from PHPicker/UIDocumentPicker) --
@@ -563,22 +596,44 @@ impl BlabberClient {
             bridge.abort();
         }
         self.sync_ios_call(None);
+        self.push.forget(None);
         if let Some(node) = node {
             node.shutdown().await?;
         }
         Ok(())
     }
 
-    /// Forwards this node's `AppEvent`s to the registered foreign listener.
+    /// Unregisters this device from every relay of `node` and clears the
+    /// token, so the next identity to log in starts without push.
+    async fn forget_push(&self, node: Option<&Node>) {
+        if let (Some(token), Some(node)) = (self.push.replace_token(None), node) {
+            push::unregister_node(node, &token).await;
+        }
+    }
+
+    /// Forwards this node's `AppEvent`s to the registered foreign listener,
+    /// and registers for push with spaces and relays as they appear.
     fn spawn_event_bridge(&self, node: &Node) -> JoinHandle<()> {
         let mut rx = node.subscribe_events();
         let listener = self.listener.lock().unwrap().clone();
+        let node = self.node.clone();
+        let push = self.push.clone();
         self.rt.spawn(async move {
             loop {
                 match rx.recv().await {
                     Ok(event) => {
-                        if let Some(l) = &listener {
-                            l.on_event(event.into());
+                        match &event {
+                            AppEvent::SpaceAdded { space_id, .. } => {
+                                spawn_push_register(&node, &push, *space_id)
+                            }
+                            AppEvent::MemberChanged { space_id, member } if member.member.is_relay => {
+                                spawn_push_register(&node, &push, *space_id)
+                            }
+                            AppEvent::SpaceRemoved { space_id } => push.forget(Some(*space_id)),
+                            _ => {}
+                        }
+                        if let (Some(l), Some(event)) = (&listener, AppEventFfi::from_core(event)) {
+                            l.on_event(event);
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
@@ -597,6 +652,17 @@ impl BlabberClient {
 const REFRESH_MIN_ONLINE: Duration = Duration::from_secs(5);
 /// ...and only once no new message or room arrived for this long.
 const REFRESH_QUIET: Duration = Duration::from_secs(3);
+
+/// Registers the push token (if any) with the relays of one space, off the
+/// event loop: it waits for the node lock and the network.
+fn spawn_push_register(node: &NodeSlot, push: &Arc<PushState>, space_id: Uuid) {
+    if push.token().is_none() {
+        return;
+    }
+    let node = node.clone();
+    let push = push.clone();
+    tokio::spawn(async move { push::register(&node, &push, Some(space_id)).await });
+}
 
 fn require_node(slot: &Option<Node>) -> FfiResult<&Node> {
     slot.as_ref()

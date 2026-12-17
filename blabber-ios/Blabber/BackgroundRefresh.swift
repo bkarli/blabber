@@ -23,8 +23,10 @@ enum BackgroundRefresh {
     }
 
     /// Asks once for permission to show a badge. False if the user declined.
+    /// iOS asks only once, so this asks for alerts too: push notifications
+    /// need them, and asking for the badge alone would rule them out later.
     static func requestBadgePermission() async -> Bool {
-        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.badge])) ?? false
+        await PushNotifications.requestAuthorization()
     }
 
     /// Without permission iOS ignores this, so it is safe to call any time.

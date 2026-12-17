@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct BlabberApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var service: BlabberService
     @Environment(\.scenePhase) private var scenePhase
 
@@ -15,6 +16,7 @@ struct BlabberApp: App {
             fatalError("Failed to start BlabberService: \(error)")
         }
         _service = StateObject(wrappedValue: service)
+        PushNotifications.shared.service = service
     }
 
     var body: some Scene {

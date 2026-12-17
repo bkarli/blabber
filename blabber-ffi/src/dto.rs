@@ -230,9 +230,11 @@ pub enum AppEventFfi {
     SoundEffect { name: String },
 }
 
-impl From<AppEvent> for AppEventFfi {
-    fn from(e: AppEvent) -> Self {
-        match e {
+impl AppEventFfi {
+    /// The app-facing form of a core event; `None` for events that only
+    /// concern a blind relay (`RelayActivity`), which a member never emits.
+    pub(crate) fn from_core(e: AppEvent) -> Option<Self> {
+        Some(match e {
             AppEvent::NewMessage { space_id, room_id, message } => Self::NewMessage {
                 space_id: space_id.to_string(),
                 room_id: room_id.to_string(),
@@ -286,6 +288,7 @@ impl From<AppEvent> for AppEventFfi {
             AppEvent::CallStateChanged { call } => Self::CallStateChanged {
                 call: call.map(Into::into),
             },
-        }
+            AppEvent::RelayActivity { .. } => return None,
+        })
     }
 }

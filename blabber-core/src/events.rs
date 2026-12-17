@@ -54,6 +54,11 @@ pub enum AppEvent {
     SpaceRemoved { // node left a space
         space_id: Uuid,
     },
+    RelayActivity { // blind relay only: new ciphertext arrived in a room it relays (never decrypted)
+        space_id: Uuid,
+        room_id: Uuid,
+        author_id: String,
+    },
     CallStateChanged {
         call: Option<CallState>,
     },

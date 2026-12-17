@@ -15,6 +15,8 @@ struct SettingsDrawer: View {
     @State private var backgroundPassword = ""
     @State private var backgroundError: String?
     @State private var enablingBackground = false
+    @State private var enablingPush = false
+    @State private var pushError: String?
 
     var body: some View {
         PxDrawer(isPresented: $isPresented) {
@@ -53,6 +55,26 @@ struct SettingsDrawer: View {
                         }
                         .buttonStyle(.plain)
                         Text("Now and then iOS lets Blabber sync in the background and show your unread rooms on the app icon. Your password is kept in this device's Keychain while this is on.")
+                            .font(Theme.font(13))
+                            .foregroundStyle(Theme.mutedFg)
+                    }
+                    PxLine()
+                    section("Notifications", color: Theme.titleAudio) {
+                        Button { togglePush() } label: {
+                            HStack {
+                                PxLabel(enablingPush ? "Turning on..." : "Notify me of new messages")
+                                Spacer()
+                                PxIcon(service.pushEnabled ? "check" : "square", scale: 2.0 / 3.0)
+                                    .frame(width: 26, height: 26)
+                                    .pxFrame("text")
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(enablingPush)
+                        if let pushError {
+                            Text(pushError).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+                        }
+                        Text("Spaces with a push-enabled relay tell this device when a message arrives. The relay can't read it: the notification only says which room has activity.")
                             .font(Theme.font(13))
                             .foregroundStyle(Theme.mutedFg)
                     }
@@ -117,6 +139,17 @@ struct SettingsDrawer: View {
                     }
                 }
             }
+        }
+    }
+
+    private func togglePush() {
+        pushError = nil
+        if service.pushEnabled { service.disablePush(); return }
+        enablingPush = true
+        Task {
+            do { try await service.enablePush() }
+            catch { pushError = error.blabberMessage }
+            enablingPush = false
         }
     }
 
