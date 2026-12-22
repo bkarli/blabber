@@ -12,6 +12,8 @@ const INVITE_MAGIC: u8 = 0x01;
 const RELAY_INVITE_MAGIC: u8 = 0x03;
 /// Relay invite from before push: still decoded, never written.
 const RELAY_INVITE_MAGIC_V1: u8 = 0x02;
+const SPACE_INVITE_MAGIC: u8 = 0x04;
+const STORED_SPACE_MAGIC: u8 = 0x05;
 
 /// turns value into binary blob with one byte tag prefix.
 /// Used for both types of invites.
@@ -207,5 +209,59 @@ impl RelayInvite {
 
     pub fn deserialize_invite_encrypted(data: &[u8], key: &[u8; 32]) -> Result<Self> {
         untag_relay(&crypto::decrypt(key, data, &[])?)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct SpaceInvite {
+    pub space_id: Uuid,
+    pub space_name: String,
+    pub info_ticket: String,
+    pub member_ticket: String,
+    pub admin: [u8; 32],
+}
+
+impl SpaceInvite {
+    pub async fn from_space(space: &Space) -> Result<Self> {
+        let admin = space.group_admin().context("not a space with a group")?;
+        let info_ticket = space.info.share(ShareMode::Read, AddrInfoOptions::RelayAndAddresses).await?;
+        let member_ticket = space.members.share(ShareMode::Write, AddrInfoOptions::RelayAndAddresses).await?;
+        Ok(Self {
+            space_id: space.id(),
+            space_name: space.name().to_string(),
+            info_ticket: info_ticket.to_string(),
+            member_ticket: member_ticket.to_string(),
+            admin: *admin.as_bytes(),
+        })
+    }
+
+    pub fn serialize_invite(&self) -> Result<String> {
+        serialize_tagged(SPACE_INVITE_MAGIC, self)
+    }
+
+    pub fn deserialize_invite(data: impl Into<String>) -> Result<Self> {
+        deserialize_tagged(SPACE_INVITE_MAGIC, data)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct StoredSpace {
+    pub(crate) invite: SpaceInvite,
+    pub(crate) device: [u8; 32],
+}
+
+impl Drop for StoredSpace {
+    fn drop(&mut self) {
+        self.device.zeroize();
+    }
+}
+
+impl StoredSpace {
+    pub(crate) fn serialize_encrypted(&self, key: &[u8; 32]) -> Result<Vec<u8>> {
+        serialize_tagged_encrypted(STORED_SPACE_MAGIC, self, key)
+    }
+
+    pub(crate) fn deserialize_encrypted(data: &[u8], key: &[u8; 32]) -> Result<Self> {
+        deserialize_tagged_encrypted(STORED_SPACE_MAGIC, data, key)
     }
 }

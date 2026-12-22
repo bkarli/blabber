@@ -41,6 +41,8 @@
 		6AE75AC81277B2EEAC09186F /* server.png in Resources */ = {isa = PBXBuildFile; fileRef = 9EA6E29494F09FE0B04A8EB0 /* server.png */; };
 		6B283172EA1C65615D649FD7 /* segment_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = 3DCC46CE84D8CC3CAE2191F1 /* segment_normal.png */; };
 		6EE17AD3696E109E84403D5B /* share-2.png in Resources */ = {isa = PBXBuildFile; fileRef = 64D180862036A19CFBE08DD5 /* share-2.png */; };
+		90AB07823BA7ABD3A766C238 /* user-plus.png in Resources */ = {isa = PBXBuildFile; fileRef = 176931D00FA1221E514DE622 /* user-plus.png */; };
+		38333615B20CB1FFFCFDA732 /* lock.png in Resources */ = {isa = PBXBuildFile; fileRef = 0E36B2C8CDDF6E51CE4BF7DA /* lock.png */; };
 		6FD1A4262763EDF8DC446059 /* call-join.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = B8FF7CD0AFF3108C7DF2A0E3 /* call-join.mp3 */; };
 		72814DF53424BEA1F73755FD /* volume-2.png in Resources */ = {isa = PBXBuildFile; fileRef = 81D6E7F479E6985C57E66ED0 /* volume-2.png */; };
 		7670E0EE3B02FE74738D69DA /* panel_normal.png in Resources */ = {isa = PBXBuildFile; fileRef = 2B05DE06F72B1F3D1D657D49 /* panel_normal.png */; };
@@ -128,6 +130,8 @@
 		60E0A49849F340228AFD7064 /* chatsegment_normal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = chatsegment_normal.png; sourceTree = "<group>"; };
 		610DC172D2F332D8BDA19AB3 /* button_disabled.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = button_disabled.png; sourceTree = "<group>"; };
 		64D180862036A19CFBE08DD5 /* share-2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "share-2.png"; sourceTree = "<group>"; };
+		176931D00FA1221E514DE622 /* user-plus.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "user-plus.png"; sourceTree = "<group>"; };
+		0E36B2C8CDDF6E51CE4BF7DA /* lock.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "lock.png"; sourceTree = "<group>"; };
 		6774FAB1B7BBB0E5273E5478 /* mic-off.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "mic-off.png"; sourceTree = "<group>"; };
 		68F90BFE1CEDC969BE4A96AA /* grip-vertical.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "grip-vertical.png"; sourceTree = "<group>"; };
 		6ADF12733C879864EE2C985B /* PixelFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixelFrame.swift; sourceTree = "<group>"; };
@@ -239,6 +243,8 @@
 				9EA6E29494F09FE0B04A8EB0 /* server.png */,
 				2A14D9FC4BD093784597CF82 /* settings.png */,
 				64D180862036A19CFBE08DD5 /* share-2.png */,
+				176931D00FA1221E514DE622 /* user-plus.png */,
+				0E36B2C8CDDF6E51CE4BF7DA /* lock.png */,
 				913E147088AE17F5B80CA2FE /* square.png */,
 				DFE0464FF9BE70CD4486981E /* trash-2.png */,
 				CEB8B6946D0556554A0B182A /* users.png */,
@@ -472,6 +478,8 @@
 				6AE75AC81277B2EEAC09186F /* server.png in Resources */,
 				3BF4E7CF83B182ACA163C49B /* settings.png in Resources */,
 				6EE17AD3696E109E84403D5B /* share-2.png in Resources */,
+				90AB07823BA7ABD3A766C238 /* user-plus.png in Resources */,
+				38333615B20CB1FFFCFDA732 /* lock.png in Resources */,
 				1E2BC9CE4A16EBC0ED684DDB /* square.png in Resources */,
 				8B01C051D0E9891B51AC1E1B /* text_focused.png in Resources */,
 				31B1DB64E2EFE91D342BF17A /* text_normal.png in Resources */,

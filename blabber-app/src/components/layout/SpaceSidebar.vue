@@ -7,8 +7,9 @@ import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
 import { initials } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { useAppStore } from '@/stores/app';
+import { useAppStore, type BrokenSpace } from '@/stores/app';
 import CreateOrJoinSpaceDialog from '@/components/space/CreateOrJoinSpaceDialog.vue';
+import BrokenSpaceDialog from '@/components/space/BrokenSpaceDialog.vue';
 import PxIcon from '@/components/pixel/PxIcon.vue';
 
 const router = useRouter();
@@ -16,6 +17,13 @@ const route = useRoute();
 const store = useAppStore();
 
 const dialogOpen = ref(false);
+const brokenOpen = ref(false);
+const brokenSpace = ref<BrokenSpace | null>(null);
+
+function openBroken(space: BrokenSpace) {
+  brokenSpace.value = space;
+  brokenOpen.value = true;
+}
 
 const activeSpaceId = computed(() => route.params.spaceId as string | undefined);
 
@@ -56,6 +64,21 @@ function openSpace(spaceId: string) {
             </TooltipTrigger>
             <TooltipContent v-if="!showNames" side="right">{{ space.name }}</TooltipContent>
           </Tooltip>
+          <Tooltip v-for="space in store.brokenSpaces" :key="space.id">
+            <TooltipTrigger as-child>
+              <PxButton
+                :frame="showNames ? 'spacebuttonwide' : 'spacebutton'"
+                class="min-w-0 text-sm font-semibold text-destructive"
+                :class="showNames && 'w-full justify-start'"
+                :title="showNames ? `${space.name} can't be opened` : undefined"
+                @click="openBroken(space)"
+              >
+                <span v-if="showNames" class="truncate">{{ space.name }} (broken)</span>
+                <template v-else>{{ initials(space.name) }}!</template>
+              </PxButton>
+            </TooltipTrigger>
+            <TooltipContent v-if="!showNames" side="right">{{ space.name }} can't be opened</TooltipContent>
+          </Tooltip>
         </div>
       </ScrollArea>
 
@@ -79,4 +102,5 @@ function openSpace(spaceId: string) {
   </TooltipProvider>
 
   <CreateOrJoinSpaceDialog v-model:open="dialogOpen" />
+  <BrokenSpaceDialog v-model:open="brokenOpen" :space="brokenSpace" />
 </template>

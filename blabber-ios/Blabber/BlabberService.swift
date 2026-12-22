@@ -20,6 +20,8 @@ final class BlabberService: ObservableObject {
 
     // Session state (mirrors the Pinia store)
     @Published var spaces: [SpaceInfoFfi] = []
+    @Published var brokenSpaces: [BrokenSpaceFfi] = []
+    @Published var joinRequestsBySpace: [String: [JoinRequestFfi]] = [:]
     @Published var roomsBySpace: [String: [RoomInfoFfi]] = [:]
     @Published var channelsBySpace: [String: [RoomInfoFfi]] = [:]
     @Published var membersBySpace: [String: [MemberViewFfi]] = [:]
@@ -180,7 +182,8 @@ final class BlabberService: ObservableObject {
     }
 
     private func resetState() {
-        spaces = []; roomsBySpace = [:]; channelsBySpace = [:]; membersBySpace = [:]
+        spaces = []; brokenSpaces = []; joinRequestsBySpace = [:]; joinRequestLoads = [:]; joinRequestEpoch += 1
+        roomsBySpace = [:]; channelsBySpace = [:]; membersBySpace = [:]
         messagesByRoom = [:]; unreadRoomIds = []; participantsByRoom = [:]
         call = nil; online = false; eventQueue = nil; displayName = ""
         backgroundChecksEnabled = false; pushEnabled = false
@@ -295,7 +298,8 @@ final class BlabberService: ObservableObject {
     }
 
     private func applySnapshot(_ snap: SnapshotFfi) {
-        spaces = snap.spaces.map { SpaceInfoFfi(id: $0.id, name: $0.name) }
+        spaces = snap.spaces.map { SpaceInfoFfi(id: $0.id, name: $0.name, admin: $0.admin, device: $0.device) }
+        brokenSpaces = snap.broken
         roomsBySpace = Dictionary(uniqueKeysWithValues: snap.spaces.map { ($0.id, $0.rooms) })
         channelsBySpace = Dictionary(uniqueKeysWithValues: snap.spaces.map { ($0.id, $0.callRooms) })
         membersBySpace = Dictionary(uniqueKeysWithValues: snap.spaces.map { ($0.id, $0.members) })
@@ -305,6 +309,7 @@ final class BlabberService: ObservableObject {
         call = snap.call
         unreadRoomIds = Set(snap.unread)
         online = snap.online
+        for space in spaces where isAdmin(space.id) { Task { await loadJoinRequests(spaceId: space.id) } }
     }
 
     // MARK: - Event dispatch (mirrors app.ts dispatch)
@@ -353,8 +358,10 @@ final class BlabberService: ObservableObject {
             if !list.contains(endpointId) { list.append(endpointId); participantsByRoom[roomId] = list }
         case .callParticipantLeft(_, let roomId, let endpointId):
             participantsByRoom[roomId]?.removeAll { $0 == endpointId }
-        case .spaceAdded(let spaceId, let spaceName):
-            replaceOrAddSpace(SpaceInfoFfi(id: spaceId, name: spaceName))
+        case .spaceAdded(let spaceId, let spaceName, let admin, let device):
+            replaceOrAddSpace(SpaceInfoFfi(id: spaceId, name: spaceName, admin: admin, device: device))
+        case .joinRequestsChanged(let spaceId):
+            Task { await loadJoinRequests(spaceId: spaceId) }
         case .spaceRemoved(let spaceId):
             removeSpace(spaceId)
         case .soundEffect:
@@ -377,10 +384,12 @@ final class BlabberService: ObservableObject {
     private func replaceOrAddSpace(_ info: SpaceInfoFfi) {
         if let i = spaces.firstIndex(where: { $0.id == info.id }) { spaces[i] = info }
         else { spaces.append(info) }
+        if isAdmin(info.id) { Task { await loadJoinRequests(spaceId: info.id) } }
     }
 
     private func removeSpace(_ spaceId: String) {
         spaces.removeAll { $0.id == spaceId }
+        joinRequestsBySpace[spaceId] = nil
         for room in roomsBySpace[spaceId] ?? [] { messagesByRoom[room.id] = nil; unreadRoomIds.remove(room.id) }
         for ch in channelsBySpace[spaceId] ?? [] { participantsByRoom[ch.id] = nil }
         roomsBySpace[spaceId] = nil; channelsBySpace[spaceId] = nil; membersBySpace[spaceId] = nil
@@ -388,8 +397,85 @@ final class BlabberService: ObservableObject {
 
     // MARK: - Actions
 
-    func createSpace(name: String) async throws -> SpaceInfoFfi {
-        let info = try await run { [client] in try client.createServer(name: name) }
+    func createSpace(name: String, encrypted: Bool = false) async throws -> SpaceInfoFfi {
+        let info = try await run { [client] in try client.createServer(name: name, encrypted: encrypted) }
+        replaceOrAddSpace(info); return info
+    }
+
+    func isEncrypted(_ spaceId: String) -> Bool { spaces.first { $0.id == spaceId }?.admin != nil }
+
+    func isAdmin(_ spaceId: String) -> Bool {
+        guard let space = spaces.first(where: { $0.id == spaceId }), let admin = space.admin else { return false }
+        return admin == space.device
+    }
+
+    func isPending(_ spaceId: String) -> Bool {
+        guard let space = spaces.first(where: { $0.id == spaceId }), let admin = space.admin else { return false }
+        if admin == space.device { return false }
+        return !(membersBySpace[spaceId] ?? []).contains { $0.authorId == space.device }
+    }
+
+    func isSpaceAdmin(_ spaceId: String, authorId: String) -> Bool {
+        spaces.first { $0.id == spaceId }?.admin == authorId
+    }
+
+    private var joinRequestLoads: [String: Bool] = [:]
+    private var joinRequestEpoch = 0
+
+    func loadJoinRequests(spaceId: String) async {
+        guard isAdmin(spaceId) else { return }
+        if joinRequestLoads[spaceId] != nil { joinRequestLoads[spaceId] = true; return }
+        let epoch = joinRequestEpoch
+        repeat {
+            joinRequestLoads[spaceId] = false
+            let requests = try? await run({ [client] in try client.joinRequests(spaceId: spaceId) })
+            guard epoch == joinRequestEpoch else { return }
+            if let requests, spaces.contains(where: { $0.id == spaceId }) {
+                joinRequestsBySpace[spaceId] = requests
+            }
+        } while joinRequestLoads[spaceId] == true
+        joinRequestLoads[spaceId] = nil
+    }
+
+    func admit(spaceId: String, request: JoinRequestFfi) async throws {
+        try await run { [client] in try client.admit(spaceId: spaceId, device: request.device, identity: request.endpointId) }
+        await loadJoinRequests(spaceId: spaceId)
+    }
+
+    func makeAdmin(spaceId: String, device: String, wait: Bool) async throws {
+        try await run { [client] in try client.makeAdmin(spaceId: spaceId, device: device, wait: wait) }
+    }
+
+    func removeDevice(spaceId: String, device: String) async throws {
+        try await run { [client] in try client.removeDevice(spaceId: spaceId, device: device) }
+    }
+
+    func removeMember(spaceId: String, identity: String) async throws {
+        _ = try await run { [client] in try client.removeMember(spaceId: spaceId, identity: identity) }
+    }
+
+    func approveRelay(spaceId: String, endpoint: String, name: String) async throws {
+        try await run { [client] in try client.approveRelay(spaceId: spaceId, endpoint: endpoint, name: name) }
+    }
+
+    func removeRelay(spaceId: String, endpoint: String) async throws {
+        try await run { [client] in try client.removeRelay(spaceId: spaceId, endpoint: endpoint) }
+    }
+
+    func removeBrokenSpace(spaceId: String) async throws {
+        try await run { [client] in try client.removeBrokenSpace(spaceId: spaceId) }
+        brokenSpaces.removeAll { $0.id == spaceId }
+    }
+
+    func rejoinBrokenSpace(spaceId: String) async throws -> SpaceInfoFfi {
+        let info: SpaceInfoFfi
+        do {
+            info = try await run { [client] in try client.rejoinBrokenSpace(spaceId: spaceId) }
+        } catch {
+            if spaces.contains(where: { $0.id == spaceId }) { brokenSpaces.removeAll { $0.id == spaceId } }
+            throw error
+        }
+        brokenSpaces.removeAll { $0.id == spaceId }
         replaceOrAddSpace(info); return info
     }
 
@@ -590,5 +676,7 @@ extension Error {
 
 // SwiftUI list identity for the generated FFI records.
 extension SpaceInfoFfi: Identifiable {}
+extension BrokenSpaceFfi: Identifiable {}
+extension JoinRequestFfi: Identifiable { public var id: String { device } }
 extension RoomInfoFfi: Identifiable {}
 extension MessageViewFfi: Identifiable {}

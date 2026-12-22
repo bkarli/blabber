@@ -13,6 +13,7 @@ import { useAppStore } from '@/stores/app';
 import { artPxSize, useResizableWidth } from '@/lib/resizable';
 import { SPACE_SIDEBAR_WIDTH } from '@/lib/pixel-ui';
 import PxIcon from '@/components/pixel/PxIcon.vue';
+import { api } from '@/lib/tauri';
 
 const route = useRoute();
 const store = useAppStore();
@@ -20,6 +21,18 @@ const spaceId = computed(() => route.params.spaceId as string | undefined);
 const roomId = computed(() => route.params.roomId as string | undefined);
 
 const membersOpen = ref(true);
+const pending = computed(() => !!spaceId.value && store.isPending(spaceId.value));
+const endpointId = ref<string | null>(null);
+
+watch(
+  pending,
+  async (isPending) => {
+    if (isPending && !endpointId.value) {
+      endpointId.value = await api.myEndpointId().catch(() => null);
+    }
+  },
+  { immediate: true }
+);
 
 const spaceListMin = SPACE_SIDEBAR_WIDTH * artPxSize();
 const spaceList = useResizableWidth('space-list', spaceListMin, spaceListMin, 320, 1);
@@ -64,7 +77,24 @@ watch(
       :style="frameStyle(roomId ? 'segment' : 'chatsegment')"
       class="px-frame flex min-h-0 min-w-60 flex-1 flex-col"
     >
-      <template v-if="spaceId && roomId">
+      <template v-if="pending">
+        <div class="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+          <div v-bind="frameAttrs('avatar')" :style="frameStyle('avatar')" class="px-frame flex h-16 w-16 items-center justify-center">
+            <PxIcon name="lock" :scale="2" class="text-muted-foreground" />
+          </div>
+          <p class="text-sm text-title">Waiting for the admin to admit this device.</p>
+          <p class="max-w-md text-xs text-muted-foreground">
+            This space is end-to-end encrypted. Its admin has to admit every device. Ask them to admit you and to check
+            that the endpoint id they see matches this one:
+          </p>
+          <p v-if="endpointId" class="max-w-md break-all font-mono text-xs text-name">{{ endpointId }}</p>
+          <p class="max-w-md text-xs text-muted-foreground">
+            If you were removed from this space, you can leave it and ask for a new invite.
+          </p>
+        </div>
+      </template>
+
+      <template v-else-if="spaceId && roomId">
         <ChatHeader :space-id="spaceId" :room-id="roomId" @toggle-members="membersOpen = !membersOpen" />
         <MessageList :space-id="spaceId" :room-id="roomId" />
         <MessageInput :space-id="spaceId" :room-id="roomId" />

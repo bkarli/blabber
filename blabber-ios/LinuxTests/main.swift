@@ -61,7 +61,7 @@ final class Peer {
 }
 
 func sharedSpace(_ a: Peer, _ b: Peer) throws -> String {
-    let space = try a.client.createServer(name: "Test")
+    let space = try a.client.createServer(name: "Test", encrypted: false)
     let joined = try b.client.joinSpace(ticket: try a.client.getInvite(spaceId: space.id))
     try check(joined.id == space.id, "joined a different space")
     let both = waitFor {

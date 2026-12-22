@@ -30,6 +30,10 @@ pub mod registry;
 pub mod presence;
 pub mod push;
 mod read_state;
+mod message_store;
+mod group_space;
+#[allow(dead_code)]
+mod fs_group;
 pub mod sound_effects;
 
 pub use identity::Identity;

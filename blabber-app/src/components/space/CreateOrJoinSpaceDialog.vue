@@ -5,6 +5,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import PxButton from '@/components/pixel/PxButton.vue';
 import PxTextField from '@/components/pixel/PxTextField.vue';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useAppStore } from '@/stores/app';
 import { useRouter } from 'vue-router';
 
@@ -14,6 +15,7 @@ const store = useAppStore();
 const router = useRouter();
 
 const newSpaceName = ref('');
+const encrypted = ref(true);
 const creating = ref(false);
 const createError = ref<string | null>(null);
 
@@ -29,7 +31,7 @@ async function handleCreate() {
   }
   creating.value = true;
   try {
-    const info = await store.createSpace(newSpaceName.value.trim());
+    const info = await store.createSpace(newSpaceName.value.trim(), encrypted.value);
     newSpaceName.value = '';
     open.value = false;
     router.push({ name: 'space', params: { spaceId: info.id } });
@@ -82,6 +84,20 @@ async function handleJoin() {
               placeholder="My Space"
               @keyup.enter="handleCreate"
             />
+          </div>
+          <div class="flex items-start gap-2">
+            <Checkbox
+              id="space-encrypted"
+              :model-value="encrypted"
+              @update:model-value="(value) => (encrypted = value === true)"
+            />
+            <div class="space-y-1">
+              <Label for="space-encrypted">End-to-end encrypted</Label>
+              <p class="text-xs text-muted-foreground">
+                You admit every device that asks to join. New members don't see older messages, and removed devices can't
+                read new ones.
+              </p>
+            </div>
           </div>
           <p v-if="createError" class="text-sm text-destructive">{{ createError }}</p>
           <PxButton class="w-full" :disabled="creating" @click="handleCreate">

@@ -32,6 +32,7 @@ pub enum Scan {
     /// each author writes only its own key (`member/`, `relay/`), so another
     /// writer of the doc can't shadow that key with a newer entry.
     OwnKeys,
+    All,
 }
 
 /// True if `entry`'s key is `<prefix><the entry's signing author>`.
@@ -65,6 +66,13 @@ pub(crate) async fn scan_prefix(doc: &Doc, prefix: &str, scan: Scan) -> Result<V
                 }
             }
         }
+        Scan::All => {
+            let entries = doc.get_many(Query::all().key_prefix(prefix)).await?;
+            let mut entries = std::pin::pin!(entries);
+            while let Some(entry) = entries.next().await {
+                result.push(entry?);
+            }
+        }
     }
     Ok(result)
 }
@@ -85,6 +93,10 @@ impl SealedDoc {
         context: Uuid,
     ) -> Self {
         Self { doc, key, blobs, context }
+    }
+
+    pub(crate) fn rekeyed(&self, key: Arc<Zeroizing<[u8; 32]>>) -> Self {
+        Self { doc: self.doc.clone(), key, blobs: self.blobs.clone(), context: self.context }
     }
 
     /// getter for the doc
@@ -307,7 +319,7 @@ struct Watcher<F> {
     blobs: FsStore,
     prefix: &'static str,
     on_entry: F,
-    pending: Mutex<HashMap<Hash, Entry>>,
+    pending: Mutex<HashMap<Hash, Vec<Entry>>>,
     seen: Mutex<HashSet<([u8; 32], Vec<u8>, u64)>>,
 }
 
@@ -333,23 +345,18 @@ where
         }
         
         // if the entry is available
-        let entry = if self.is_available(&entry).await {
-            entry // set entry
-        } else {
-            let hash = entry.content_hash();
-            self.pending.lock().await.insert(hash, entry.clone());
-            
-            // check if the entry is available
-            if !self.is_available(&entry).await {
-                return; // if not return and ContentReady will pick it up
-            }
+        if self.is_available(&entry).await {
+            self.deliver(entry).await;
+            return;
+        }
+        let hash = entry.content_hash();
+        self.pending.lock().await.entry(hash).or_default().push(entry.clone());
+        if self.is_available(&entry).await {
+            self.content_ready(hash).await;
+        }
+    }
 
-            let Some(entry) = self.pending.lock().await.remove(&hash) else {
-                return; // ContentReady already picked it up
-            };
-            entry
-        };
-
+    async fn deliver(&self, entry: Entry) {
         let id = (*entry.author().as_bytes(), entry.key().to_vec(), entry.timestamp());
 
         if !self.seen.lock().await.insert(id) {
@@ -360,8 +367,10 @@ where
     }
     
     async fn content_ready(&self, hash: Hash) {
-        let Some(entry) = self.pending.lock().await.remove(&hash) else { return };
-        self.offer(entry).await;
+        let Some(entries) = self.pending.lock().await.remove(&hash) else { return };
+        for entry in entries {
+            self.deliver(entry).await;
+        }
     }
 
 }

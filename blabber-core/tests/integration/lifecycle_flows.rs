@@ -12,7 +12,7 @@ use blabber_core::AppEvent;
 use tokio::sync::broadcast::error::TryRecvError;
 use uuid::Uuid;
 
-mod common;
+use crate::common;
 use common::{make_node, message_text, wait_until, wait_until_async};
 
 /// The full narrative in one continuous session: join, chat, start and join
@@ -736,6 +736,7 @@ fn space_of(event: &AppEvent) -> Option<Uuid> {
         | AppEvent::CallParticipantLeft { space_id, .. }
         | AppEvent::SpaceAdded { space_id, .. }
         | AppEvent::SpaceRemoved { space_id }
+        | AppEvent::JoinRequestsChanged { space_id }
         | AppEvent::RelayActivity { space_id, .. } => Some(*space_id),
         AppEvent::OnlineChanged { .. } | AppEvent::CallStateChanged { .. } => None,
     }

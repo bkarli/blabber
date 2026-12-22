@@ -6,10 +6,10 @@ use std::collections::HashMap;
 
 use blabber_core::call_rooms::CallState;
 use blabber_core::events::AppEvent;
-use blabber_core::node::Snapshot;
+use blabber_core::node::{BrokenSpaceView, Snapshot};
 use blabber_core::presence::{ConnectionKind, MemberView};
 use blabber_core::room::{MessageContent, MessageView};
-use blabber_core::space::{Member, RoomInfo, SpaceSnapshot};
+use blabber_core::space::{JoinRequestView, Member, RoomInfo, Space, SpaceSnapshot};
 
 // ---------------------------------------------------------------------------
 // Rooms & messages
@@ -157,6 +157,48 @@ impl From<CallState> for CallStateFfi {
 pub struct SpaceInfoFfi {
     pub id: String,
     pub name: String,
+    pub admin: Option<String>,
+    pub device: Option<String>,
+}
+
+impl From<&Space> for SpaceInfoFfi {
+    fn from(space: &Space) -> Self {
+        let admin = space.group_admin();
+        Self {
+            id: space.id().to_string(),
+            name: space.name().to_string(),
+            admin: admin.map(|admin| admin.to_string()),
+            device: admin.and(space.author()).map(|device| device.to_string()),
+        }
+    }
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct JoinRequestFfi {
+    pub device: String,
+    pub display_name: String,
+    pub endpoint_id: String,
+    pub known_identity: bool,
+}
+
+impl From<JoinRequestView> for JoinRequestFfi {
+    fn from(r: JoinRequestView) -> Self {
+        Self { device: r.device, display_name: r.display_name, endpoint_id: r.endpoint_id, known_identity: r.known_identity }
+    }
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct BrokenSpaceFfi {
+    pub id: String,
+    pub name: String,
+    pub error: String,
+    pub admin: bool,
+}
+
+impl From<BrokenSpaceView> for BrokenSpaceFfi {
+    fn from(b: BrokenSpaceView) -> Self {
+        Self { id: b.id.to_string(), name: b.name, error: b.error, admin: b.admin }
+    }
 }
 
 #[derive(uniffi::Record, Clone)]
@@ -168,6 +210,8 @@ pub struct SpaceSnapshotFfi {
     pub members: Vec<MemberViewFfi>,
     /// room_id (string) -> endpoint ids currently in that call room.
     pub participants: HashMap<String, Vec<String>>,
+    pub admin: Option<String>,
+    pub device: Option<String>,
 }
 
 impl From<SpaceSnapshot> for SpaceSnapshotFfi {
@@ -183,6 +227,8 @@ impl From<SpaceSnapshot> for SpaceSnapshotFfi {
                 .into_iter()
                 .map(|(room_id, members)| (room_id.to_string(), members))
                 .collect(),
+            admin: s.admin,
+            device: s.device,
         }
     }
 }
@@ -194,6 +240,7 @@ pub struct SnapshotFfi {
     /// room ids (strings) with unread messages.
     pub unread: Vec<String>,
     pub online: bool,
+    pub broken: Vec<BrokenSpaceFfi>,
 }
 
 impl From<Snapshot> for SnapshotFfi {
@@ -203,6 +250,7 @@ impl From<Snapshot> for SnapshotFfi {
             call: s.call.map(Into::into),
             unread: s.unread.into_iter().map(|u| u.to_string()).collect(),
             online: s.online,
+            broken: s.broken.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -222,7 +270,8 @@ pub enum AppEventFfi {
     NewCallRoom { space_id: String, room_id: String, room_name: String },
     NewCallParticipant { space_id: String, room_id: String, endpoint_id: String },
     CallParticipantLeft { space_id: String, room_id: String, endpoint_id: String },
-    SpaceAdded { space_id: String, space_name: String },
+    SpaceAdded { space_id: String, space_name: String, admin: Option<String>, device: Option<String> },
+    JoinRequestsChanged { space_id: String },
     SpaceRemoved { space_id: String },
     CallStateChanged { call: Option<CallStateFfi> },
     /// Core cued a sound effect (e.g. "call-join"); the app plays it natively.
@@ -278,9 +327,14 @@ impl AppEventFfi {
                     endpoint_id,
                 }
             }
-            AppEvent::SpaceAdded { space_id, space_name } => Self::SpaceAdded {
+            AppEvent::SpaceAdded { space_id, space_name, admin, device } => Self::SpaceAdded {
                 space_id: space_id.to_string(),
                 space_name,
+                admin,
+                device,
+            },
+            AppEvent::JoinRequestsChanged { space_id } => Self::JoinRequestsChanged {
+                space_id: space_id.to_string(),
             },
             AppEvent::SpaceRemoved { space_id } => Self::SpaceRemoved {
                 space_id: space_id.to_string(),

@@ -9,7 +9,7 @@ use anyhow::Result;
 use blabber_core::voice_codec::{VoiceEncoder, FRAME_SAMPLES};
 use uuid::Uuid;
 
-mod common;
+use crate::common;
 use common::{make_node, share_call_space, wait_until, wait_until_async};
 
 #[tokio::test]

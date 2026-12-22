@@ -3,7 +3,7 @@ use blabber_core::presence::{ConnectionKind, MemberView};
 use blabber_core::{AppEvent, Node};
 use uuid::Uuid;
 
-mod common;
+use crate::common;
 use common::{make_node, wait_until_async};
 
 fn endpoint_of(node: &Node) -> String {

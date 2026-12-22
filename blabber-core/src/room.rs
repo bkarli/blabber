@@ -12,9 +12,23 @@ use serde::{Serialize, Deserialize};
 use zeroize::Zeroizing;
 
 use crate::{events::AppEvent, sealed_doc::SealedDoc};
+use crate::message_store::{MessageStore, MessageStoreRoot};
+use crate::group_space::GroupSpace;
+use data_encoding::HEXLOWER;
 
 const MSG_PREFIX: &str = "msg/";
 const MEDIA_PREFIX: &str = "media/";
+const MEDIA_KEY_SEPARATOR: char = '#';
+
+fn media_file_key(hex: &str) -> Option<Zeroizing<[u8; 32]>> {
+    let bytes = Zeroizing::new(HEXLOWER.decode(hex.as_bytes()).ok()?);
+    let mut key = Zeroizing::new([0u8; 32]);
+    if bytes.len() != key.len() {
+        return None;
+    }
+    key.copy_from_slice(&bytes);
+    Some(key)
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Message {
@@ -64,6 +78,8 @@ pub struct Room {
     
     // None for blind relay
     sealed: Option<Sealed>,
+    group: Option<Arc<GroupSpace>>,
+    store: Arc<Mutex<Option<MessageStore>>>,
 }
 
 impl Room {
@@ -114,8 +130,14 @@ impl Room {
             media,
             cache: Default::default(),
             sealed,
-
+            group: None,
+            store: Default::default(),
         }
+    }
+
+    pub(crate) fn with_group(mut self, group: Option<Arc<GroupSpace>>) -> Self {
+        self.group = group;
+        self
     }
     
     /// return the sealed component if there is None
@@ -136,6 +158,10 @@ impl Room {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
+
+        if let Some(group) = &self.group {
+            return group.send_chat(self.id, content, sent_at).await;
+        }
 
         let message = Message {
             author: author.to_string(),
@@ -173,6 +199,12 @@ impl Room {
         let sealed = self.sealed()?;
 
         let media_key = format!("{MEDIA_PREFIX}{}", Uuid::new_v4());
+        if self.group.is_some() {
+            let key = Arc::new(Zeroizing::new(rand::random::<[u8; 32]>()));
+            let hex = Zeroizing::new(HEXLOWER.encode(key.as_slice()));
+            sealed.media.rekeyed(key).put(author, media_key.clone(), data).await?;
+            return Ok(format!("{media_key}{MEDIA_KEY_SEPARATOR}{}", hex.as_str()));
+        }
         sealed.media.put(author, media_key.clone(), data).await?;
 
         Ok(media_key)
@@ -223,6 +255,14 @@ impl Room {
         media_key: &str,
     ) -> Result<Option<Vec<u8>>> {
         let Some(sealed) = &self.sealed else { return Ok(None)};
+        if let Some((doc_key, hex)) = media_key.split_once(MEDIA_KEY_SEPARATOR) {
+            let key = media_file_key(hex).context("malformed media key")?;
+            let media = sealed.media.rekeyed(Arc::new(key)).get_exact(doc_key).await?;
+            return Ok(media.map(|(_, plaintext)| plaintext.to_vec()));
+        }
+        if self.group.is_some() {
+            anyhow::bail!("media key without its file key");
+        }
         let media = sealed.media.get_exact(media_key).await?;
         Ok(media.map(|(_,plaintext)| plaintext.to_vec()))
     }
@@ -237,14 +277,10 @@ impl Room {
 
     /// returns all the messages in a specific room in no defined order.
     pub async fn list_messages(&self) -> Result<Vec<MessageView>> {
-        let Some(sealed) = &self.sealed else { return Ok(Vec::new()) };
-        let entries = sealed.messages.get_all(MSG_PREFIX).await?;
-        Ok(entries
-            .iter()
-            .filter_map(|(entry, plaintext)| Self::decode_verified(entry, plaintext))
-            .collect()
-        )
-
+        if self.sealed.is_none() {
+            return Ok(Vec::new());
+        }
+        Ok(self.cache.lock().await.clone())
     }
 
     /// fetches a specific doc entry
@@ -259,11 +295,12 @@ impl Room {
 
 
     /// clears self.cache and refills it from the messages doc: first every existing message, then live ones.
-    pub async fn watch(
+    pub(crate) async fn watch(
         &self,
         events: broadcast::Sender<AppEvent>,
         label: impl Into<String>,
         space_id: Uuid,
+        store: Option<MessageStoreRoot>,
     ) -> Result<Option<JoinHandle<()>>> {
         let Some(sealed) = &self.sealed else {
             return self.watch_relay_activity(events, label, space_id).await.map(Some);
@@ -271,25 +308,61 @@ impl Room {
 
         self.cache.lock().await.clear();
 
-        let cache = self.cache.clone();
         let room_id = self.id;
 
+        if let Some(root) = store {
+            match MessageStore::open(&root, room_id).await {
+                Ok((store, stored)) => {
+                    self.cache.lock().await.extend(stored.iter().cloned());
+                    for message in stored {
+                        let _ = events.send(AppEvent::NewMessage { space_id, room_id, message });
+                    }
+                    *self.store.lock().await = Some(store);
+                }
+                Err(e) => eprintln!("message store of room {room_id} unavailable: {e:#}"),
+            }
+        }
+
+        if self.group.is_some() {
+            return Ok(None);
+        }
+
+        let room = self.clone();
         let handle = sealed
             .messages
             .watch(label, MSG_PREFIX, move |entry, change| {
-                let cache = cache.clone();
+                let room = room.clone();
                 let events = events.clone();
                 async move {
                     // messages are never deleted, so a tombstone means nothing here
                     let Change::Put(plaintext) = change else { return };
                     let Some(message) = Room::decode_verified(&entry, &plaintext) else { return };
-                    cache.lock().await.push(message.clone());
-                    let _ = events.send(AppEvent::NewMessage { space_id, room_id, message });
+                    room.deliver(message, &events, space_id).await;
                 }
             })
             .await?;
 
         Ok(Some(handle))
+    }
+
+    pub(crate) async fn deliver(&self, message: MessageView, events: &broadcast::Sender<AppEvent>, space_id: Uuid) {
+        {
+            let mut store = self.store.lock().await;
+            match store.as_mut() {
+                Some(store) => match store.append(&message).await {
+                    Ok(false) => return,
+                    Ok(true) => {}
+                    Err(e) => eprintln!("failed to store message {}: {e:#}", message.id),
+                },
+                None => {
+                    if self.cache.lock().await.iter().any(|known| known.id == message.id) {
+                        return;
+                    }
+                }
+            }
+        }
+        self.cache.lock().await.push(message.clone());
+        let _ = events.send(AppEvent::NewMessage { space_id, room_id: self.id, message });
     }
 
     /// Blind relay: emits `RelayActivity` for each new message entry another

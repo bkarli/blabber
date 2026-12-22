@@ -1,7 +1,7 @@
 use anyhow::Result;
 use n0_future::StreamExt;
 
-mod common;
+use crate::common;
 use common::make_node;
 
 #[tokio::test]

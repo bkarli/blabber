@@ -75,6 +75,9 @@ impl RootNode {
         node.run(&config.data_dir)
             .await
             .context("failed to start node (endpoint/gossip/blobs/docs/router)")?;
+        if let Some(endpoint) = &node.endpoint {
+            println!("endpoint id: {}", endpoint.id());
+        }
 
         let loaded = node
             .load_spaces()

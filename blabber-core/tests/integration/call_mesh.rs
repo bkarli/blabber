@@ -8,7 +8,7 @@ use tempfile::TempDir;
 use tokio::sync::broadcast::Receiver;
 use uuid::Uuid;
 
-mod common;
+use crate::common;
 use common::{make_node, wait_until, wait_until_async};
 
 struct Call {

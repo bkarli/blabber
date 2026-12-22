@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-mod common;
+use crate::common;
 use common::make_node;
 
 #[tokio::test]

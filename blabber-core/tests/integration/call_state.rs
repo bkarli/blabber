@@ -4,7 +4,7 @@ use blabber_core::AppEvent;
 use tokio::sync::broadcast::Receiver;
 use uuid::Uuid;
 
-mod common;
+use crate::common;
 use common::make_node;
 
 fn drain_call_states(events: &mut Receiver<AppEvent>) -> Vec<Option<CallState>> {

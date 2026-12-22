@@ -16,13 +16,15 @@ use zeroize::Zeroizing;
 use crate::call_rooms::CallState;
 use crate::channel::MeshActiveCall;
 use crate::events::AppEvent;
-use crate::invite::{Invite, RelayInvite};
+use crate::group_space::{device_author, withdraw_join_request, GroupParams};
+use crate::invite::{Invite, RelayInvite, SpaceInvite, StoredSpace};
 use crate::presence::{classify_connection, MemberView, Presence};
 use crate::read_state::ReadState;
+use crate::message_store::MessageStoreRoot;
 use crate::registry::SpaceRegistry;
 use crate::room::Room;
 use crate::sound_effects::{SoundEffect, SoundEffects};
-use crate::space::{Space, SpaceSnapshot};
+use crate::space::{JoinRequestView, Space, SpaceSnapshot};
 use crate::storage::NodeStorage;
 use crate::Identity;
 
@@ -32,6 +34,21 @@ pub struct Snapshot {
     pub call: Option<CallState>,
     pub unread: Vec<Uuid>,
     pub online: bool,
+    pub broken: Vec<BrokenSpaceView>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
+pub struct BrokenSpaceView {
+    pub id: Uuid,
+    pub name: String,
+    pub error: String,
+    pub admin: bool,
+}
+
+struct BrokenSpace {
+    view: BrokenSpaceView,
+    invite: SpaceInvite,
+    device: Zeroizing<[u8; 32]>,
 }
 
 pub struct Node {
@@ -57,6 +74,7 @@ pub struct Node {
     pub sound: Arc<crate::sound::SoundHandler>,
     sfx: Arc<SoundEffects>,
     current_call: StdMutex<Option<CurrentCall>>,
+    broken: StdMutex<Vec<BrokenSpace>>,
     presence: Presence,
     presence_task: Option<JoinHandle<()>>,
     read: Arc<tokio::sync::Mutex<ReadState>>,
@@ -93,6 +111,7 @@ impl Node {
             sfx: Arc::new(SoundEffects::new(sound.clone())),
             sound,
             current_call: StdMutex::new(None),
+            broken: StdMutex::new(Vec::new()),
             presence: Presence::new(local),
             presence_task: None,
             read: Arc::default(),
@@ -123,6 +142,7 @@ impl Node {
             call: self.current_call(),
             unread: self.read.lock().await.unread(),
             online: self.presence.online(),
+            broken: self.broken.lock().unwrap().iter().map(|broken| broken.view.clone()).collect(),
         }
     }
 
@@ -186,6 +206,7 @@ impl Node {
             // after a suspension, one redial is enough, not one per missed tick
             redial.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut relay = endpoint.home_relay_status();
+            let mut redialing: Option<n0_future::task::AbortOnDropHandle<()>> = None;
             loop {
                 tokio::select! {
                     _ = ticker.tick() => {
@@ -196,9 +217,17 @@ impl Node {
                         refresh_connections(&endpoint, &spaces, &presence, &events).await;
                     }
                     _ = redial.tick() => {
-                        for space in spaces.list() {
-                            space.redial_offline().await;
+                        if redialing.as_ref().is_some_and(|pass| !pass.is_finished()) {
+                            continue;
                         }
+                        let spaces = spaces.clone();
+                        redialing = Some(n0_future::task::AbortOnDropHandle::new(tokio::spawn(async move {
+                            for space in spaces.list() {
+                                if spaces.find(space.id()).is_some() {
+                                    space.redial_offline().await;
+                                }
+                            }
+                        })));
                     }
                 }
             }
@@ -235,6 +264,8 @@ impl Node {
         let _ = self.events.send(AppEvent::SpaceAdded {
             space_id: space.id(),
             space_name: space.name().to_string(),
+            admin: space.group_admin().map(|admin| admin.to_string()),
+            device: space.group_admin().and(space.author()).map(|device| device.to_string()),
         });
     }
 
@@ -366,7 +397,11 @@ impl Node {
     /// rooms). Each one first delivers what's already in its doc, so there's
     /// no separate catch-up step.
     async fn watch_space(&self, space: &Space) -> Result<()> {
-        space.watch(self.events.clone(), self.presence.clone()).await
+        let key = Zeroizing::new(blake3::derive_key("blabber message store v1", self.identity.secret.as_bytes()));
+        space.set_message_store(MessageStoreRoot::new(self.storage()?.rooms_dir(space.id()), key));
+        space.watch(self.events.clone(), self.presence.clone()).await?;
+        space.seed_group_entries(self.require_endpoint()?);
+        Ok(())
     }
 
     /// start of the create new space flow. Generates space id and per space author.
@@ -392,6 +427,9 @@ impl Node {
         if let Some(existing) = self.spaces.find(invite.space_id) {
             return Ok(existing);
         }
+        if self.broken.lock().unwrap().iter().any(|broken| broken.view.id == invite.space_id) {
+            bail!("space {} is listed as broken on this device; remove it first", invite.space_id);
+        }
         let docs = self.require_docs()?;
         let blobs = self.require_blobs()?.clone();
         let endpoint_id = self.require_endpoint()?.id().to_string();
@@ -403,12 +441,159 @@ impl Node {
         Ok(space)
     }
 
+    pub async fn create_space_v2(&self, name: impl Into<String>) -> Result<Space> {
+        let docs = self.require_docs()?;
+        let blobs = self.require_blobs()?.clone();
+        let space_id = Uuid::new_v4();
+        let device = Zeroizing::new(rand::random::<[u8; 32]>());
+        let space = Space::new_group(docs, blobs, space_id, name, self.group_params(space_id, device, None)?).await?;
+        self.add_space(&space);
+        self.watch_space(&space).await?;
+        Ok(space)
+    }
+
+    pub async fn join_space_v2(&self, invite: SpaceInvite) -> Result<Space> {
+        if let Some(existing) = self.spaces.find(invite.space_id) {
+            if existing.is_legacy() {
+                bail!("space {} is already joined here as an unencrypted space", invite.space_id);
+            }
+            return Ok(existing);
+        }
+        if self.broken.lock().unwrap().iter().any(|broken| broken.view.id == invite.space_id) {
+            bail!("space {} is listed as broken on this device; rejoin or remove it there", invite.space_id);
+        }
+        let docs = self.require_docs()?;
+        let blobs = self.require_blobs()?.clone();
+        let space_id = invite.space_id;
+        let storage = self.storage()?.clone();
+        if tokio::fs::try_exists(storage.invite_path(space_id)).await? {
+            bail!("space {space_id} is stored on this device but could not be loaded; remove it from the broken spaces before joining again");
+        }
+        storage.remove_space(space_id).await?;
+        let device = Zeroizing::new(rand::random::<[u8; 32]>());
+        let stored = StoredSpace { invite: invite.clone(), device: *device };
+        storage.save_invite(space_id, stored.serialize_encrypted(&self.local_storage_key())?).await?;
+        let admin = AuthorId::from(&invite.admin);
+        let joined = async {
+            let params = self.group_params(space_id, device.clone(), Some(admin))?;
+            Space::from_space_invite(docs, blobs, &invite, params).await
+        }
+        .await;
+        let space = match joined {
+            Ok(space) => space,
+            Err(e) => {
+                if let Err(cleanup) = storage.remove_space(space_id).await {
+                    eprintln!("failed to clean up the failed join of space {space_id}: {cleanup:#}");
+                } else if let Ok(ticket) = invite.member_ticket.parse::<iroh_docs::DocTicket>()
+                    && let Err(withdraw) = withdraw_join_request(docs, ticket.capability.id(), &device).await
+                {
+                    eprintln!("failed to withdraw the join request of space {space_id}: {withdraw:#}");
+                }
+                return Err(e);
+            }
+        };
+        self.add_space(&space);
+        self.watch_space(&space).await?;
+        Ok(space)
+    }
+
+    pub async fn remove_broken_space(&self, space_id: Uuid) -> Result<()> {
+        self.drop_broken(space_id).await?;
+        let _ = self.events.send(AppEvent::SpaceRemoved { space_id });
+        Ok(())
+    }
+
+    pub async fn rejoin_broken_space(&self, space_id: Uuid) -> Result<Space> {
+        if self.broken.lock().unwrap().iter().any(|broken| broken.view.id == space_id && broken.view.admin) {
+            bail!("this device was the admin of space {space_id}; a new device can't be admitted without it");
+        }
+        let broken = self.drop_broken(space_id).await?;
+        match self.join_space_v2(broken.invite.clone()).await {
+            Ok(space) => Ok(space),
+            Err(e) => {
+                if self.spaces.find(space_id).is_none() {
+                    self.broken.lock().unwrap().push(broken);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    async fn drop_broken(&self, space_id: Uuid) -> Result<BrokenSpace> {
+        let docs = self.require_docs()?;
+        let storage = self.storage()?;
+        if self.spaces.find(space_id).is_some() {
+            bail!("space {space_id} is loaded on this device, it is not broken");
+        }
+        let broken = {
+            let mut list = self.broken.lock().unwrap();
+            let index = list.iter().position(|broken| broken.view.id == space_id).with_context(|| format!("no broken space {space_id}"))?;
+            list.remove(index)
+        };
+        self.read.lock().await.remove_space(space_id).await;
+        if let Err(e) = storage.remove_space(space_id).await {
+            self.broken.lock().unwrap().push(broken);
+            return Err(e);
+        }
+        if !broken.view.admin
+            && let Ok(ticket) = broken.invite.member_ticket.parse::<iroh_docs::DocTicket>()
+            && let Err(e) = withdraw_join_request(docs, ticket.capability.id(), &broken.device).await
+        {
+            eprintln!("failed to withdraw the join request of space {space_id}: {e:#}");
+        }
+        Ok(broken)
+    }
+
+    pub async fn join_requests(&self, space_id: Uuid) -> Result<Vec<JoinRequestView>> {
+        self.space(space_id)?.join_requests().await
+    }
+
+    pub async fn admit(&self, space_id: Uuid, device: AuthorId, identity: iroh::EndpointId) -> Result<()> {
+        self.space(space_id)?.admit(device, identity).await
+    }
+
+    pub async fn make_admin(&self, space_id: Uuid, device: AuthorId, wait: bool) -> Result<()> {
+        self.space(space_id)?.make_admin(device, wait).await
+    }
+
+    pub async fn remove_device(&self, space_id: Uuid, device: AuthorId) -> Result<()> {
+        self.space(space_id)?.remove_device(device).await
+    }
+
+    pub async fn remove_member(&self, space_id: Uuid, identity: iroh::EndpointId) -> Result<usize> {
+        self.space(space_id)?.remove_member(identity).await
+    }
+
+    pub async fn approve_relay(&self, space_id: Uuid, endpoint: iroh::EndpointId, name: String) -> Result<()> {
+        self.space(space_id)?.approve_relay(endpoint, name).await
+    }
+
+    pub async fn remove_relay(&self, space_id: Uuid, endpoint: iroh::EndpointId) -> Result<()> {
+        self.space(space_id)?.remove_relay(endpoint).await
+    }
+
+    fn group_params(&self, space_id: Uuid, device: Zeroizing<[u8; 32]>, admin: Option<AuthorId>) -> Result<GroupParams> {
+        let admin = admin.filter(|admin| *admin != device_author(&device));
+        Ok(GroupParams {
+            endpoint: self.require_endpoint()?.clone(),
+            device,
+            admin,
+            dir: self.storage()?.space_dir(space_id).join("fs"),
+            storage_key: self.local_storage_key(),
+            display_name: self.identity.display_name.clone(),
+            invite_path: self.storage()?.invite_path(space_id),
+        })
+    }
+
     /// Join a space as a blind relay: no decryption key, but it does
     /// publish its own cleartext presence in the members doc so it shows
     /// up - clearly marked as a relay, never as a human - in the member list.
     pub async fn join_space_relay(&self, invite: RelayInvite) -> Result<Space> {
         if let Some(existing) = self.spaces.find(invite.space_id) {
             return Ok(existing);
+        }
+        if self.broken.lock().unwrap().iter().any(|broken| broken.view.id == invite.space_id) {
+            bail!("space {} is listed as broken on this device; remove it first", invite.space_id);
         }
         let docs = self.require_docs()?;
         let blobs = self.require_blobs()?.clone();
@@ -426,6 +611,9 @@ impl Node {
     /// document replicas, and delete the invite/meta directory so
     /// `load_spaces` won't load it on next launch.
     pub async fn leave_space(&self, space_id: Uuid) -> Result<()> {
+        if self.space(space_id)?.must_hand_over().await {
+            bail!("this device is or just was the space's admin: hand over to another member and wait until that device confirms");
+        }
         if self.current_call().is_some_and(|call| call.space_id == space_id) {
             self.leave_call().await;
         }
@@ -459,11 +647,13 @@ impl Node {
         let storage_key = self.local_storage_key();
 
         let mut spaces = Vec::new();
+        let mut registered;
 
         // decode each stored invite as a member invite first, then as a relay invite
         for stored in self.storage()?.load_invites().await? {
             let space_id = stored.space_id;
             let encrypted = stored.encrypted;
+            registered = false;
 
             let space = if let Ok(invite) = Invite::deserialize_invite_encrypted(&encrypted, &storage_key) {
                 let author = match self.space_author(invite.space_id).await {
@@ -474,6 +664,43 @@ impl Node {
                     }
                 };
                 Space::from_invite(docs, blobs.clone(), invite, author, endpoint_id.clone(), display_name.clone()).await?
+            } else if let Ok(stored) = StoredSpace::deserialize_encrypted(&encrypted, &storage_key) {
+                let device = Zeroizing::new(stored.device);
+                let admin = AuthorId::from(&stored.invite.admin);
+                let params = self.group_params(stored.invite.space_id, device.clone(), Some(admin))?;
+                let loaded = match Space::from_space_invite(docs, blobs.clone(), &stored.invite, params).await {
+                    Ok(space) => {
+                        self.add_space(&space);
+                        match self.watch_space(&space).await {
+                            Ok(()) => Ok(space),
+                            Err(e) => {
+                                self.spaces.remove(space_id);
+                                self.read.lock().await.remove_space(space_id).await;
+                                space.stop_watching().await;
+                                let _ = self.events.send(AppEvent::SpaceRemoved { space_id });
+                                Err(e)
+                            }
+                        }
+                    }
+                    Err(e) => Err(e),
+                };
+                match loaded {
+                    Ok(space) => {
+                        registered = true;
+                        space
+                    }
+                    Err(e) => {
+                        eprintln!("space {space_id} could not be loaded: {e:#}");
+                        let view = BrokenSpaceView {
+                            id: space_id,
+                            name: stored.invite.space_name.clone(),
+                            error: format!("{e:#}"),
+                            admin: device_author(&device) == admin,
+                        };
+                        self.broken.lock().unwrap().push(BrokenSpace { view, invite: stored.invite.clone(), device });
+                        continue;
+                    }
+                }
             } else {
                 match RelayInvite::deserialize_invite_encrypted(&encrypted, &storage_key) {
                     Ok(invite) => {
@@ -493,10 +720,12 @@ impl Node {
                 }
             };
 
-            self.add_space(&space);
-            self.watch_space(&space)
-                .await
-                .with_context(|| format!("failed to watch space {space_id}"))?;
+            if !registered {
+                self.add_space(&space);
+                self.watch_space(&space)
+                    .await
+                    .with_context(|| format!("failed to watch space {space_id}"))?;
+            }
 
             // Nobody is in a call right after loading, so any membership still
             // marked active is a leftover from a killed session. Clear it, or
@@ -639,17 +868,19 @@ impl Node {
     ) -> Result<(crate::channel::MeshActiveCall, crate::channel::MeshVoiceChannel)> {
         let endpoint = self.require_endpoint()?.clone();
         let my_id = endpoint.id().to_string();
-        let author = self.space_author(space_id).await?;
+        let space = self.space(space_id)?;
+        let author = space.writable_author()?;
         let blobs = self.require_blobs()?.clone();
 
         // let CallRoomProtocol::accept find our space when someone else dials into us later
         self.room_spaces.lock().unwrap().insert(room.id, space_id);
 
+        let members = space.call_peers().await?;
         let known_participants: Vec<String> = room
             .list_active_members(blobs)
             .await?
             .into_iter()
-            .filter(|id| id != &my_id)
+            .filter(|id| id != &my_id && members.contains(id))
             .collect::<std::collections::HashSet<_>>()
             .into_iter()
             .collect();
@@ -716,13 +947,14 @@ impl Node {
             return Ok(call);
         }
 
-        let room = self.space(space_id)?.call_room(room_id).await?;
+        let space = self.space(space_id)?;
+        let room = space.call_room(room_id).await?;
         let endpoint = self.require_endpoint()?.clone();
         let blobs = self.require_blobs()?.clone();
         self.end_call().await;
 
         let (call, channel) = self.join_call_room(space_id, &room).await?;
-        let reconciler = crate::channel::spawn_mesh_reconciler(endpoint, blobs, room, channel);
+        let reconciler = crate::channel::spawn_mesh_reconciler(endpoint, blobs, space, room, channel);
         *self.current_call.lock().unwrap() = Some(CurrentCall { space_id, room_id, call, reconciler });
         self.emit_call_state();
         self.sfx.cue(SoundEffect::CallJoin);
@@ -989,7 +1221,7 @@ mod tests {
         let mut removed = 0;
         while let Ok(event) = events.try_recv() {
             match event {
-                AppEvent::SpaceAdded { space_id: id, ref space_name } if id == space_id => {
+                AppEvent::SpaceAdded { space_id: id, ref space_name, .. } if id == space_id => {
                     assert_eq!(space_name, "Test Space");
                     added += 1;
                 }

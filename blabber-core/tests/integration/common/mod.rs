@@ -25,6 +25,7 @@ pub fn message_text(message: &MessageView) -> Option<&str> {
 /// a fresh temp directory, ready to create/join spaces. Authors are
 /// derived per-space, not created here.
 pub async fn make_node(name: &str) -> Result<(Node, TempDir)> {
+    start_watchdog();
     let dir = tempfile::tempdir()?;
     let mut node = Node::new(Identity::new(name));
     node.open_storage(dir.path())?;
@@ -106,4 +107,21 @@ pub async fn share_call_space(nodes: &[&Node], room_id: Uuid) -> Result<Vec<Spac
         node.room_spaces.lock().unwrap().insert(room_id, space.id());
     }
     Ok(spaces)
+}
+
+static WATCHDOG: std::sync::Once = std::sync::Once::new();
+
+pub fn start_watchdog() {
+    WATCHDOG.call_once(|| {
+        let secs = std::env::var("BLABBER_TEST_DEADLINE_SECS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(900);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(secs));
+            let line = format!("integration tests: the run deadline of {secs} s (BLABBER_TEST_DEADLINE_SECS) expired, exiting\n");
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes());
+            std::process::exit(124);
+        });
+    });
 }

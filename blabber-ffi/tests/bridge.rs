@@ -53,7 +53,7 @@ fn knows_member(client: &BlabberClient, space_id: &str, count: usize) -> bool {
 }
 
 fn shared_space(a: &Peer, b: &Peer) -> String {
-    let space = a.client.create_server("Test".into()).unwrap();
+    let space = a.client.create_server("Test".into(), false).unwrap();
     let invite = a.client.get_invite(space.id.clone()).unwrap();
     let joined = b.client.join_space(invite).unwrap();
     assert_eq!(joined.id, space.id);
@@ -83,7 +83,7 @@ fn identity_lifecycle() {
     assert!(client.login("Alice".into(), "wrong".into()).is_err());
     assert_eq!(client.login("Alice".into(), "pw".into()).unwrap(), "Alice");
 
-    let space = client.create_server("Mine".into()).unwrap();
+    let space = client.create_server("Mine".into(), false).unwrap();
     client.logout().unwrap();
     client.login("Alice".into(), "pw".into()).unwrap();
     let snap = client.snapshot().unwrap();
@@ -96,7 +96,7 @@ fn identity_lifecycle() {
 #[test]
 fn input_is_validated() {
     let a = peer("Alice");
-    assert!(a.client.create_server("  ".into()).is_err());
+    assert!(a.client.create_server("  ".into(), false).is_err());
     assert!(a.client.join_space("".into()).is_err());
     assert!(a.client.leave_space("not-a-uuid".into()).is_err());
     assert!(a.client.create_room(uuid_str(), "room".into()).is_err());
@@ -148,6 +148,73 @@ fn rooms_and_messages_sync_between_two_clients() {
 
     b.client.leave_space(space_id.clone()).unwrap();
     assert!(b.client.snapshot().unwrap().spaces.is_empty());
+}
+
+#[test]
+fn an_encrypted_space_is_administered_through_the_bridge() {
+    let a = peer("Alice");
+    let b = peer("Bob");
+    let space = a.client.create_server("Secret".into(), true).unwrap();
+    assert!(space.admin.is_some() && space.admin == space.device, "the creator is the admin");
+    let invite = a.client.get_invite(space.id.clone()).unwrap();
+    let joined = b.client.join_space(invite).unwrap();
+    assert_eq!(joined.id, space.id);
+    assert_eq!(joined.admin, space.admin, "the joiner knows the admin");
+    let device = joined.device.clone().expect("the joiner has its own device");
+    assert_ne!(Some(device.clone()), space.admin);
+
+    assert!(
+        wait_for(60, || a.events.any(|e| matches!(e, AppEventFfi::JoinRequestsChanged { space_id } if *space_id == space.id))),
+        "the admin was told about the join request"
+    );
+    let request = {
+        let mut found = None;
+        wait_for(60, || {
+            found = a.client.join_requests(space.id.clone()).unwrap().into_iter().find(|r| r.device == device);
+            found.is_some()
+        });
+        found.expect("the join request reaches the admin")
+    };
+    assert_eq!(request.display_name, "Bob");
+    assert_eq!(request.endpoint_id, b.client.my_endpoint_id().unwrap());
+    assert!(b.client.join_requests(space.id.clone()).is_err(), "only the admin sees join requests");
+
+    a.client.admit(space.id.clone(), request.device.clone(), request.endpoint_id.clone()).unwrap();
+    assert!(
+        wait_for(60, || b.client.snapshot().map(|s| s.spaces.iter().any(|sp| sp.id == space.id && sp.members.iter().any(|m| m.author_id == device))).unwrap_or(false)),
+        "the admitted device sees itself as a member"
+    );
+    let room = a.client.create_room(space.id.clone(), "general".into()).unwrap();
+    assert!(b.client.create_room(space.id.clone(), "nope".into()).is_err(), "only the admin creates rooms");
+    assert!(wait_for(60, || b.client.snapshot().map(|s| s.spaces.iter().any(|sp| sp.rooms.iter().any(|r| r.id == room.id))).unwrap_or(false)));
+
+    let own = a.client.my_endpoint_id().unwrap();
+    let relay_listed = |peer: &Peer, relay: &str, wanted: bool| {
+        wait_for(60, || {
+            peer.client
+                .snapshot()
+                .map(|s| s.spaces.iter().any(|sp| sp.id == space.id && sp.members.iter().any(|m| m.is_relay && m.endpoint_id == relay) == wanted))
+                .unwrap_or(false)
+        })
+    };
+    assert!(a.client.approve_relay(space.id.clone(), own, "Root".into()).is_err(), "the admin's own endpoint is a member, no relay");
+    let relay = iroh::SecretKey::generate().public().to_string();
+    assert!(b.client.approve_relay(space.id.clone(), relay.clone(), "Root".into()).is_err(), "only the admin approves relays");
+    a.client.approve_relay(space.id.clone(), relay.clone(), "Root".into()).unwrap();
+    assert!(relay_listed(&b, &relay, true), "the member lists the approved relay");
+    a.client.remove_relay(space.id.clone(), relay.clone()).unwrap();
+    assert!(relay_listed(&b, &relay, false), "the member drops the removed relay");
+
+    assert!(b.client.make_admin(space.id.clone(), request.device.clone(), false).is_err(), "only the admin hands over");
+    assert!(a.client.leave_space(space.id.clone()).is_err(), "the admin left without a successor");
+
+    let identity = request.endpoint_id.clone();
+    assert_eq!(a.client.remove_member(space.id.clone(), identity).unwrap(), 1);
+    assert!(
+        wait_for(60, || b.client.snapshot().map(|s| s.spaces.iter().any(|sp| sp.id == space.id && sp.members.is_empty())).unwrap_or(false)),
+        "the removed device sees no members"
+    );
+    assert!(a.client.snapshot().unwrap().broken.is_empty());
 }
 
 #[test]

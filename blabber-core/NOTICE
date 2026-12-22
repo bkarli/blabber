@@ -1,0 +1,5 @@
+blabber-core
+
+src/fs_group/dgm.rs is adapted from p2panda-encryption 0.8.3
+(src/message_scheme/test_utils/dgm.rs), https://github.com/p2panda/p2panda,
+licensed under MIT OR Apache-2.0.

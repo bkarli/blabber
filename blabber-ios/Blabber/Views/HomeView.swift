@@ -17,6 +17,9 @@ struct HomeView: View {
     @State private var showCreateChannel = false
     @State private var showLeave = false
     @State private var showSettings = false
+    @State private var showJoinRequests = false
+    @State private var showAddRelay = false
+    @State private var brokenSpaceId: String?
 
     private var currentSpace: SpaceInfoFfi? {
         service.spaces.first { $0.id == selectedSpaceId } ?? service.spaces.first
@@ -26,7 +29,7 @@ struct HomeView: View {
         ZStack {
             HStack(spacing: 6) {
                 SpaceColumn(selectedId: currentSpace?.id, select: { selectedSpaceId = $0 },
-                            add: { showAddSpace = true })
+                            add: { showAddSpace = true }, openBroken: { brokenSpaceId = $0 })
                     .frame(width: 64)
                 roomColumn
             }
@@ -72,22 +75,53 @@ struct HomeView: View {
                 LeaveSpaceForm(spaceId: space.id) { showLeave = false }
             }
         }
+        .pxDialog(isPresented: $showJoinRequests, title: "Join requests") {
+            if let space = currentSpace {
+                JoinRequestsForm(spaceId: space.id)
+            }
+        }
+        .pxDialog(isPresented: $showAddRelay, title: "Add relay") {
+            if let space = currentSpace {
+                AddRelayForm(spaceId: space.id)
+            }
+        }
+        .pxDialog(isPresented: brokenBinding, title: "\"\(brokenSpace?.name ?? "This space")\" can't be opened") {
+            if let broken = brokenSpace {
+                BrokenSpaceForm(broken: broken) { brokenSpaceId = nil }
+                    .id(broken.id)
+            }
+        }
+    }
+
+    private var brokenSpace: BrokenSpaceFfi? {
+        service.brokenSpaces.first { $0.id == brokenSpaceId }
+    }
+
+    private var brokenBinding: Binding<Bool> {
+        Binding(get: { brokenSpace != nil }, set: { if !$0 { brokenSpaceId = nil } })
     }
 
     @ViewBuilder
     private var roomColumn: some View {
         VStack(spacing: 0) {
             if let space = currentSpace {
-                RoomColumnHeader(space: space, leave: { showLeave = true })
+                RoomColumnHeader(space: space, leave: { showLeave = true },
+                                 openRequests: { showJoinRequests = true },
+                                 addRelay: { showAddRelay = true })
                 PxLine()
-                RoomList(spaceId: space.id,
-                         activeRoomId: activeRoomBySpace[space.id],
-                         open: { room in
-                             activeRoomBySpace[space.id] = room.id
-                             path.append(RouteRoom(spaceId: space.id, roomId: room.id, name: room.name))
-                         },
-                         createRoom: { showCreateRoom = true },
-                         createChannel: { showCreateChannel = true })
+                if service.isPending(space.id) {
+                    PendingView()
+                } else {
+                    RoomList(spaceId: space.id,
+                             activeRoomId: activeRoomBySpace[space.id],
+                             canCreate: !service.isEncrypted(space.id) || service.isAdmin(space.id),
+                             open: { room in
+                                 activeRoomBySpace[space.id] = room.id
+                                 path.append(RouteRoom(spaceId: space.id, roomId: room.id, name: room.name))
+                             },
+                             createRoom: { showCreateRoom = true },
+                             createChannel: { showCreateChannel = true })
+                }
             } else {
                 Spacer()
                 EmptyState(icon: "message-square", text: "Select a space to get started, or create one.")
@@ -109,6 +143,7 @@ private struct SpaceColumn: View {
     let selectedId: String?
     let select: (String) -> Void
     let add: () -> Void
+    let openBroken: (String) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -120,6 +155,14 @@ private struct SpaceColumn: View {
                                 .font(Theme.font(15, bold: true))
                         }
                         .buttonStyle(PxButtonStyle(frame: "spacebutton", selected: space.id == selectedId))
+                    }
+                    ForEach(service.brokenSpaces) { broken in
+                        Button { openBroken(broken.id) } label: {
+                            Text(initials(broken.name))
+                                .font(Theme.font(15, bold: true))
+                                .foregroundStyle(Theme.destructive)
+                        }
+                        .buttonStyle(PxButtonStyle(frame: "spacebutton"))
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -143,23 +186,49 @@ private struct RoomColumnHeader: View {
     @EnvironmentObject var service: BlabberService
     let space: SpaceInfoFfi
     let leave: () -> Void
+    let openRequests: () -> Void
+    let addRelay: () -> Void
 
     @State private var copied = false
     @State private var relayCopied = false
 
     var body: some View {
+        let encrypted = service.isEncrypted(space.id)
+        let admin = service.isAdmin(space.id)
         HStack(spacing: 0) {
+            if encrypted {
+                PxIcon("lock", scale: 2.0 / 3.0, color: Theme.mutedFg)
+                    .padding(.leading, 14)
+            }
             Text(space.name)
                 .font(Theme.font(20, bold: true))
                 .foregroundStyle(Theme.titleSpace)
                 .lineLimit(1)
-                .padding(.leading, 14)
+                .padding(.leading, encrypted ? 6 : 14)
             Spacer(minLength: 8)
+            if admin {
+                let count = service.joinRequestsBySpace[space.id]?.count ?? 0
+                ZStack(alignment: .topTrailing) {
+                    headerButton("user-plus", color: count > 0 ? Theme.primary : Theme.foreground, action: openRequests)
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(Theme.font(11, bold: true))
+                            .foregroundStyle(Theme.primaryFg)
+                            .padding(.horizontal, 4)
+                            .background(Theme.primary)
+                            .offset(x: -4, y: 4)
+                    }
+                }
+            }
             headerButton(copied ? "check" : "share-2", color: copied ? Theme.primary : Theme.foreground) {
                 Task { await copyInvite(relay: false) }
             }
-            headerButton(relayCopied ? "check" : "server", color: relayCopied ? Theme.primary : Theme.foreground) {
-                Task { await copyInvite(relay: true) }
+            if !encrypted {
+                headerButton(relayCopied ? "check" : "server", color: relayCopied ? Theme.primary : Theme.foreground) {
+                    Task { await copyInvite(relay: true) }
+                }
+            } else if admin {
+                headerButton("server", color: Theme.foreground, action: addRelay)
             }
             headerButton("log-out", color: Theme.foreground, action: leave)
         }
@@ -188,6 +257,7 @@ private struct RoomList: View {
     @EnvironmentObject var service: BlabberService
     let spaceId: String
     let activeRoomId: String?
+    let canCreate: Bool
     let open: (RoomInfoFfi) -> Void
     let createRoom: () -> Void
     let createChannel: () -> Void
@@ -229,8 +299,10 @@ private struct RoomList: View {
         HStack {
             SectionTitle(text: title, color: color)
             Spacer()
-            PxIconButton(icon: "plus", scale: 2.0 / 3.0, action: add)
-                .frame(width: 44, height: 44)
+            if canCreate {
+                PxIconButton(icon: "plus", scale: 2.0 / 3.0, action: add)
+                    .frame(width: 44, height: 44)
+            }
         }
         .padding(.leading, 14)
         .padding(.trailing, 2)
@@ -349,6 +421,7 @@ private struct AddSpaceForm: View {
 
     enum Mode { case create, join }
     @State private var mode: Mode = .create
+    @State private var encrypted = true
     @State private var name = ""
     @State private var ticket = ""
     @State private var error: String?
@@ -364,6 +437,22 @@ private struct AddSpaceForm: View {
                 if mode == .create {
                     PxLabel("Space name")
                     PxTextField(placeholder: "My Space", text: $name, submitLabel: .go, onSubmit: submit)
+                    Button { encrypted.toggle() } label: {
+                        HStack {
+                            PxLabel("End-to-end encrypted")
+                            Spacer()
+                            PxIcon(encrypted ? "check" : "square", scale: 2.0 / 3.0)
+                                .frame(width: 26, height: 26)
+                                .pxFrame("text")
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                    Text(encrypted
+                         ? "You admit every device yourself; removed devices read nothing new and newcomers no history."
+                         : "Anyone with an invite joins at once and reads the whole history.")
+                        .font(Theme.font(13))
+                        .foregroundStyle(Theme.mutedFg)
                 } else {
                     PxLabel("Invite code")
                     PxTextField(placeholder: "Paste an invite code...", text: $ticket, multiline: true)
@@ -388,7 +477,7 @@ private struct AddSpaceForm: View {
         busy = true
         Task {
             do {
-                let space = mode == .create ? try await service.createSpace(name: value)
+                let space = mode == .create ? try await service.createSpace(name: value, encrypted: encrypted)
                                             : try await service.joinSpace(ticket: value)
                 done(space)
             } catch {
@@ -441,28 +530,312 @@ private struct LeaveSpaceForm: View {
 
     @State private var error: String?
     @State private var busy = false
+    @State private var successor: String?
+
+    private var successors: [MemberViewFfi] {
+        guard service.isAdmin(spaceId), service.isEncrypted(spaceId) else { return [] }
+        let device = service.spaces.first { $0.id == spaceId }?.device
+        return (service.membersBySpace[spaceId] ?? []).filter { !$0.isRelay && $0.authorId != device }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("You will lose access to all rooms and channels unless you are invited back.")
                 .font(Theme.font(15))
                 .foregroundStyle(Theme.mutedFg)
+            if !successors.isEmpty {
+                Text("You are the admin. Pick the member who takes over; their device has to be online to confirm.")
+                    .font(Theme.font(14))
+                    .foregroundStyle(Theme.mutedFg)
+                ForEach(successors, id: \.authorId) { member in
+                    PxButton(member.displayName, frame: "ghostrow", selected: successor == member.authorId, isEnabled: !busy) {
+                        successor = member.authorId
+                    }
+                }
+            }
             if let error {
                 Text(error).font(Theme.font(14)).foregroundStyle(Theme.destructive)
             }
             HStack(spacing: 8) {
                 PxButton("Cancel", isEnabled: !busy, action: close)
-                PxButton(frame: "button", isEnabled: !busy) {
+                PxButton(frame: "button", isEnabled: !busy && (successors.isEmpty || successor != nil)) {
                     busy = true
+                    error = nil
                     Task {
-                        do { try await service.leaveSpace(spaceId); close() }
-                        catch { self.error = error.blabberMessage }
+                        do {
+                            if !successors.isEmpty, let successor {
+                                try await service.makeAdmin(spaceId: spaceId, device: successor, wait: true)
+                            }
+                            try await service.leaveSpace(spaceId)
+                            close()
+                        } catch {
+                            self.error = error.blabberMessage
+                        }
                         busy = false
                     }
                 } label: {
                     Text(busy ? "Leaving..." : "Leave Space").foregroundStyle(Theme.destructive)
                 }
             }
+        }
+    }
+}
+
+// MARK: - Encrypted spaces
+
+/// Shown instead of the room list while this device waits for the admin
+/// (`MainView.vue`'s pending state).
+private struct PendingView: View {
+    @EnvironmentObject var service: BlabberService
+    @State private var endpointId: String?
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 12) {
+                PxIcon("lock", scale: 4.0 / 3.0, color: Theme.mutedFg)
+                    .frame(width: 64, height: 64)
+                    .pxFrame("avatar")
+                Text("Waiting for the admin to admit this device.")
+                    .font(Theme.font(16))
+                    .foregroundStyle(Theme.title)
+                    .multilineTextAlignment(.center)
+                Text("This space is end-to-end encrypted. Its admin has to admit every device. Ask them to admit you and to check that the endpoint id they see matches this one:")
+                    .font(Theme.font(14))
+                    .foregroundStyle(Theme.mutedFg)
+                    .multilineTextAlignment(.center)
+                if let endpointId {
+                    Text(endpointId)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Theme.titleName)
+                        .multilineTextAlignment(.center)
+                        .textSelection(.enabled)
+                }
+                Text("If you were removed from this space, you can leave it and ask for a new invite.")
+                    .font(Theme.font(14))
+                    .foregroundStyle(Theme.mutedFg)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity)
+        }
+        .frame(maxHeight: .infinity)
+        .task { endpointId = await service.myEndpointId() }
+    }
+}
+
+/// The admin's join requests (`JoinRequestsDialog.vue`).
+private struct JoinRequestsForm: View {
+    @EnvironmentObject var service: BlabberService
+    let spaceId: String
+
+    @State private var admitting: String?
+    @State private var error: String?
+
+    var body: some View {
+        let requests = service.joinRequestsBySpace[spaceId] ?? []
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Every device asks to join on its own. Admit only devices you recognise: compare the endpoint id with the one the person sees in their settings.")
+                .font(Theme.font(14))
+                .foregroundStyle(Theme.mutedFg)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(requests) { request in
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(request.displayName)
+                                    .font(Theme.font(16))
+                                    .foregroundStyle(Theme.titleName)
+                                    .lineLimit(1)
+                                Text(request.endpointId)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(Theme.mutedFg)
+                                    .lineLimit(2)
+                                    .textSelection(.enabled)
+                                if request.knownIdentity {
+                                    Text("Another device of a current member")
+                                        .font(Theme.font(12))
+                                        .foregroundStyle(Theme.mutedFg)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            PxButton(admitting == request.device ? "Admitting..." : "Admit", fill: false,
+                                     isEnabled: admitting == nil) { admit(request) }
+                        }
+                    }
+                    if requests.isEmpty {
+                        Text("No pending requests.")
+                            .font(Theme.font(14))
+                            .foregroundStyle(Theme.mutedFg)
+                    }
+                }
+            }
+            .frame(maxHeight: 320)
+            if let error {
+                Text(error).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+            }
+        }
+        .task { await service.loadJoinRequests(spaceId: spaceId) }
+    }
+
+    private func admit(_ request: JoinRequestFfi) {
+        error = nil
+        admitting = request.device
+        Task {
+            do { try await service.admit(spaceId: spaceId, request: request) }
+            catch { self.error = error.blabberMessage }
+            admitting = nil
+        }
+    }
+}
+
+/// The admin approves a relay by its endpoint id (`AddRelayDialog.vue`).
+private struct AddRelayForm: View {
+    @EnvironmentObject var service: BlabberService
+    let spaceId: String
+
+    @State private var endpoint = ""
+    @State private var name = ""
+    @State private var busy = false
+    @State private var approved = false
+    @State private var copied = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Run blabber-root, paste the endpoint id it prints and give it a name. Members then sync through it; it can't read anything.")
+                .font(Theme.font(14))
+                .foregroundStyle(Theme.mutedFg)
+            VStack(alignment: .leading, spacing: 8) {
+                PxLabel("Relay endpoint id")
+                PxTextField(placeholder: "Endpoint id", text: $endpoint)
+                PxLabel("Name")
+                PxTextField(placeholder: "My relay", text: $name, submitLabel: .go, onSubmit: approve)
+            }
+            if approved || copied {
+                Text((approved ? "Approved. " : "") + (copied ? "The relay invite is on the clipboard: add it to the relay's config." : ""))
+                    .font(Theme.font(14))
+                    .foregroundStyle(Theme.mutedFg)
+            }
+            if let error {
+                Text(error).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+            }
+            HStack(spacing: 8) {
+                PxButton("Copy relay invite", isEnabled: !busy) { Task { await copyInvite() } }
+                if !approved {
+                    PxButton(busy ? "Approving..." : "Approve and copy invite", isEnabled: !busy, action: approve)
+                }
+            }
+        }
+    }
+
+    private func approve() {
+        guard !busy, !approved else { return }
+        error = nil
+        let endpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !endpoint.isEmpty, !name.isEmpty else { error = "Enter the endpoint id and a name."; return }
+        busy = true
+        Task {
+            do {
+                try await service.approveRelay(spaceId: spaceId, endpoint: endpoint, name: name)
+                approved = true
+            } catch {
+                self.error = error.blabberMessage
+                busy = false
+                return
+            }
+            busy = false
+            await copyInvite()
+        }
+    }
+
+    private func copyInvite() async {
+        do {
+            UIPasteboard.general.string = try await service.getRelayInvite(spaceId: spaceId)
+            copied = true
+        } catch {
+            self.error = error.blabberMessage
+        }
+    }
+}
+
+/// A space that could not be loaded on this device (`BrokenSpaceDialog.vue`).
+private struct BrokenSpaceForm: View {
+    @EnvironmentObject var service: BlabberService
+    let broken: BrokenSpaceFfi
+    let close: () -> Void
+
+    @State private var busy = false
+    @State private var confirmRemove = false
+    @State private var error: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("The space could not be loaded on this device. If its encryption state is missing or older than what the space has seen from this device (for example after restoring a backup), using it again would weaken the encryption, so it stays closed. If the error below is a temporary problem such as a full disk, logging in again may be enough.")
+                    .font(Theme.font(14))
+                    .foregroundStyle(Theme.mutedFg)
+                Text(broken.error)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Theme.mutedFg)
+                    .textSelection(.enabled)
+                if broken.admin {
+                    Text("This device is the space's admin. No other device can admit or remove members, so rejoining is not possible. Removing the space from this device leaves the space without an admin for good.")
+                        .font(Theme.font(14))
+                        .foregroundStyle(Theme.destructive)
+                } else {
+                    Text("Rejoin asks the admin to admit this device again as a new device; messages from before are not on this device afterwards. Remove deletes the space from this device.")
+                        .font(Theme.font(14))
+                        .foregroundStyle(Theme.mutedFg)
+                }
+                Text("If the space still works on another device restored from the same backup, removing or rejoining it here also removes it there, because both use the same device key.")
+                    .font(Theme.font(14))
+                    .foregroundStyle(Theme.mutedFg)
+                if let error {
+                    Text(error).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+                }
+                HStack(spacing: 8) {
+                    PxButton(frame: "button", isEnabled: !busy, action: remove) {
+                        Text(confirmRemove ? "Remove for good" : "Remove").foregroundStyle(Theme.destructive)
+                    }
+                    if !broken.admin {
+                        PxButton(busy ? "Working..." : "Rejoin", isEnabled: !busy, action: rejoin)
+                    }
+                }
+            }
+        }
+        .frame(maxHeight: 460)
+    }
+
+    private func remove() {
+        if broken.admin && !confirmRemove {
+            confirmRemove = true
+            return
+        }
+        error = nil
+        busy = true
+        Task {
+            do {
+                try await service.removeBrokenSpace(spaceId: broken.id)
+                close()
+            } catch {
+                self.error = error.blabberMessage
+            }
+            busy = false
+        }
+    }
+
+    private func rejoin() {
+        error = nil
+        busy = true
+        Task {
+            do {
+                _ = try await service.rejoinBrokenSpace(spaceId: broken.id)
+                close()
+            } catch {
+                self.error = error.blabberMessage
+            }
+            busy = false
         }
     }
 }

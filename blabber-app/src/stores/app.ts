@@ -7,10 +7,27 @@ import { invoke } from '@tauri-apps/api/core';
 let unlistenAppEvents: UnlistenFn | null = null;
 let session = 0;
 let queuedEvents: AppEvent[] | null = null;
+const joinRequestLoads = new Map<string, 'running' | 'again'>();
 
 export interface SpaceInfo {
   id: string;
   name: string;
+  admin: string | null;
+  device: string | null;
+}
+
+export interface JoinRequest {
+  device: string;
+  display_name: string;
+  endpoint_id: string;
+  known_identity: boolean;
+}
+
+export interface BrokenSpace {
+  id: string;
+  name: string;
+  error: string;
+  admin: boolean;
 }
 
 export interface Member {
@@ -54,7 +71,8 @@ export type AppEvent =
   | { type: 'NewCallRoom'; space_id: string; room_id: string; room_name: string }
   | { type: 'NewCallParticipant'; space_id: string; room_id: string; endpoint_id: string }
   | { type: 'CallParticipantLeft'; space_id: string; room_id: string; endpoint_id: string }
-  | { type: 'SpaceAdded'; space_id: string; space_name: string }
+  | { type: 'SpaceAdded'; space_id: string; space_name: string; admin: string | null; device: string | null }
+  | { type: 'JoinRequestsChanged'; space_id: string }
   | { type: 'SpaceRemoved'; space_id: string }
   | { type: 'CallStateChanged'; call: CallState | null };
 
@@ -71,6 +89,8 @@ export interface SpaceSnapshot {
   call_rooms: RoomInfo[];
   members: Member[];
   participants: Record<string, string[]>;
+  admin: string | null;
+  device: string | null;
 }
 
 export interface Snapshot {
@@ -78,6 +98,7 @@ export interface Snapshot {
   call: CallState | null;
   unread: string[];
   online: boolean;
+  broken: BrokenSpace[];
 }
 
 function nameOf(member: Member | undefined, id: string) {
@@ -87,6 +108,8 @@ function nameOf(member: Member | undefined, id: string) {
 export const useAppStore = defineStore('app', {
   state: () => ({
     spaces: [] as SpaceInfo[],
+    brokenSpaces: [] as BrokenSpace[],
+    joinRequestsBySpace: {} as Record<string, JoinRequest[]>,
     roomsBySpace: {} as Record<string, RoomInfo[]>,
     channelsBySpace: {} as Record<string, RoomInfo[]>,
     membersBySpace: {} as Record<string, Member[]>,
@@ -108,6 +131,35 @@ export const useAppStore = defineStore('app', {
     participantsFor: (state) => (roomId: string) => state.participantsByRoom[roomId] ?? [],
     callParticipants: (state) => (state.call ? state.participantsByRoom[state.call.room_id] ?? [] : []),
     isMuted: (state) => state.call?.muted ?? false,
+    spaceById: (state) => (spaceId: string) => state.spaces.find((s) => s.id === spaceId),
+    joinRequestsFor: (state) => (spaceId: string) => state.joinRequestsBySpace[spaceId] ?? [],
+
+    isEncrypted(): (spaceId: string) => boolean {
+      return (spaceId) => !!this.spaceById(spaceId)?.admin;
+    },
+
+    isAdmin(): (spaceId: string) => boolean {
+      return (spaceId) => {
+        const space = this.spaceById(spaceId);
+        return !!space?.admin && space.admin === space.device;
+      };
+    },
+
+    isPending(): (spaceId: string) => boolean {
+      return (spaceId) => {
+        const space = this.spaceById(spaceId);
+        if (!space?.admin || space.admin === space.device) return false;
+        return !(this.membersBySpace[spaceId] ?? []).some((m) => m.author_id === space.device);
+      };
+    },
+
+    isSpaceAdmin(): (spaceId: string, authorId: string) => boolean {
+      return (spaceId, authorId) => this.spaceById(spaceId)?.admin === authorId;
+    },
+
+    canCreateRooms(): (spaceId: string) => boolean {
+      return (spaceId) => !this.isEncrypted(spaceId) || this.isAdmin(spaceId);
+    },
 
     memberByAuthor: (state) => (spaceId: string, authorId: string) =>
       (state.membersBySpace[spaceId] ?? []).find((m) => m.author_id === authorId),
@@ -169,7 +221,8 @@ export const useAppStore = defineStore('app', {
     },
 
     applySnapshot(snapshot: Snapshot) {
-      this.spaces = snapshot.spaces.map(({ id, name }) => ({ id, name }));
+      this.spaces = snapshot.spaces.map(({ id, name, admin, device }) => ({ id, name, admin, device }));
+      this.brokenSpaces = snapshot.broken;
       this.roomsBySpace = Object.fromEntries(snapshot.spaces.map((s) => [s.id, s.rooms]));
       this.channelsBySpace = Object.fromEntries(snapshot.spaces.map((s) => [s.id, s.call_rooms]));
       this.membersBySpace = Object.fromEntries(snapshot.spaces.map((s) => [s.id, s.members]));
@@ -177,6 +230,9 @@ export const useAppStore = defineStore('app', {
       this.call = snapshot.call;
       this.unreadRoomIds = Object.fromEntries(snapshot.unread.map((id) => [id, true]));
       this.online = snapshot.online;
+      for (const space of this.spaces) {
+        if (this.isAdmin(space.id)) void this.loadJoinRequests(space.id);
+      }
     },
 
     dispatch(payload: AppEvent) {
@@ -198,7 +254,14 @@ export const useAppStore = defineStore('app', {
       } else if (payload.type === 'CallParticipantLeft') {
         this.handleCallParticipantLeft(payload);
       } else if (payload.type === 'SpaceAdded') {
-        this.replaceOrAddSpace({ id: payload.space_id, name: payload.space_name });
+        this.replaceOrAddSpace({
+          id: payload.space_id,
+          name: payload.space_name,
+          admin: payload.admin,
+          device: payload.device,
+        });
+      } else if (payload.type === 'JoinRequestsChanged') {
+        void this.loadJoinRequests(payload.space_id);
       } else if (payload.type === 'SpaceRemoved') {
         this.removeSpace(payload.space_id);
       } else if (payload.type === 'CallStateChanged') {
@@ -287,10 +350,12 @@ export const useAppStore = defineStore('app', {
       } else {
         this.spaces.push(info);
       }
+      if (this.isAdmin(info.id)) void this.loadJoinRequests(info.id);
     },
 
     removeSpace(spaceId: string) {
       this.spaces = this.spaces.filter((s) => s.id !== spaceId);
+      delete this.joinRequestsBySpace[spaceId];
       for (const room of this.roomsBySpace[spaceId] ?? []) {
         delete this.messagesByRoom[room.id];
         delete this.unreadRoomIds[room.id];
@@ -303,8 +368,75 @@ export const useAppStore = defineStore('app', {
       delete this.membersBySpace[spaceId];
     },
 
-    async createSpace(name: string) {
-      const info = await invoke<SpaceInfo>('create_server', { name });
+    async createSpace(name: string, encrypted: boolean) {
+      const info = await invoke<SpaceInfo>('create_server', { name, encrypted });
+      this.replaceOrAddSpace(info);
+      return info;
+    },
+
+    async loadJoinRequests(spaceId: string) {
+      if (!this.isAdmin(spaceId)) return;
+      if (joinRequestLoads.has(spaceId)) {
+        joinRequestLoads.set(spaceId, 'again');
+        return;
+      }
+      const current = session;
+      joinRequestLoads.set(spaceId, 'running');
+      try {
+        do {
+          joinRequestLoads.set(spaceId, 'running');
+          try {
+            const requests = await invoke<JoinRequest[]>('join_requests', { spaceId });
+            if (current !== session || !this.spaceById(spaceId)) return;
+            this.joinRequestsBySpace[spaceId] = requests;
+          } catch (e) {
+            console.error('failed to load join requests', e);
+          }
+        } while (current === session && joinRequestLoads.get(spaceId) === 'again');
+      } finally {
+        if (current === session) joinRequestLoads.delete(spaceId);
+      }
+    },
+
+    async admit(spaceId: string, request: JoinRequest) {
+      await invoke<void>('admit', { spaceId, device: request.device, identity: request.endpoint_id });
+      await this.loadJoinRequests(spaceId);
+    },
+
+    async removeDevice(spaceId: string, device: string) {
+      await invoke<void>('remove_device', { spaceId, device });
+    },
+
+    async removeMember(spaceId: string, identity: string) {
+      return invoke<number>('remove_member', { spaceId, identity });
+    },
+
+    async makeAdmin(spaceId: string, device: string, wait: boolean) {
+      await invoke<void>('make_admin', { spaceId, device, wait });
+    },
+
+    async approveRelay(spaceId: string, endpoint: string, name: string) {
+      await invoke<void>('approve_relay', { spaceId, endpoint, name });
+    },
+
+    async removeRelay(spaceId: string, endpoint: string) {
+      await invoke<void>('remove_relay', { spaceId, endpoint });
+    },
+
+    async removeBrokenSpace(spaceId: string) {
+      await invoke<void>('remove_broken_space', { spaceId });
+      this.brokenSpaces = this.brokenSpaces.filter((s) => s.id !== spaceId);
+    },
+
+    async rejoinBrokenSpace(spaceId: string) {
+      let info: SpaceInfo;
+      try {
+        info = await invoke<SpaceInfo>('rejoin_broken_space', { spaceId });
+      } catch (e) {
+        if (this.spaceById(spaceId)) this.brokenSpaces = this.brokenSpaces.filter((s) => s.id !== spaceId);
+        throw e;
+      }
+      this.brokenSpaces = this.brokenSpaces.filter((s) => s.id !== spaceId);
       this.replaceOrAddSpace(info);
       return info;
     },
@@ -387,6 +519,7 @@ export const useAppStore = defineStore('app', {
     /** Drops all session state (call state included) on logout, so the next identity's init() starts fresh. */
     reset() {
       session++;
+      joinRequestLoads.clear();
       queuedEvents = null;
       unlistenAppEvents?.();
       unlistenAppEvents = null;

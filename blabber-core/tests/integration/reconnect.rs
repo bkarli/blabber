@@ -9,7 +9,7 @@ use anyhow::Result;
 use iroh::EndpointAddr;
 use iroh_docs::api::Doc;
 
-mod common;
+use crate::common;
 use common::{make_node, message_text, wait_until_async};
 
 use blabber_core::node::Node;

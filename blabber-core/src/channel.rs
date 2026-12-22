@@ -17,6 +17,7 @@ use crate::call_rooms::CallRoom;
 use crate::sound::{MixSource, SoundHandler, VoiceHandle};
 use crate::sound_effects::{SoundEffect, SoundEffects};
 use crate::registry::SpaceRegistry;
+use crate::space::Space;
 use crate::voice_codec::{VoiceDecoder, VoiceEncoder, FRAME_SAMPLES, SEQ_HEADER_LEN};
 
 /// ALPN mesh call rooms use to dial each other for the group-call audio mesh.
@@ -723,7 +724,7 @@ pub(crate) async fn dial_call_peer(endpoint: &Endpoint, room_id: Uuid, peer: imp
 /// peers whose entry synced late, peers that joined at the same moment and
 /// connections that dropped. only the smaller endpoint id dials,
 /// two sides never dial each other at the same time. Ends when call is closed.
-pub(crate) fn spawn_mesh_reconciler(endpoint: Endpoint, blobs: FsStore, room: CallRoom, channel: MeshVoiceChannel) -> JoinHandle<()> {
+pub(crate) fn spawn_mesh_reconciler(endpoint: Endpoint, blobs: FsStore, space: Space, room: CallRoom, channel: MeshVoiceChannel) -> JoinHandle<()> {
     tokio::spawn(async move {
         let my_id = endpoint.id().to_string();
         let mut tick = tokio::time::interval(RECONCILE_INTERVAL);
@@ -757,6 +758,19 @@ pub(crate) fn spawn_mesh_reconciler(endpoint: Endpoint, blobs: FsStore, room: Ca
                 return;
             }
             let Ok(active) = room.list_active_members(blobs.clone()).await else { continue };
+            let Ok(members) = space.call_peers().await else { continue };
+            let removed: Vec<Connection> = channel
+                .connections
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(peer, _)| !members.contains(*peer))
+                .map(|(_, connection)| connection.clone())
+                .collect();
+            for connection in removed {
+                connection.close(0u32.into(), b"not a member");
+            }
+            let active: Vec<String> = active.into_iter().filter(|peer| members.contains(peer)).collect();
             backoff.retain(|peer, _| active.contains(peer));
             let now = Instant::now();
             for peer in active {

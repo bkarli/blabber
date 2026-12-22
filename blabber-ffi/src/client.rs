@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use blabber_core::identity::Identity;
-use blabber_core::invite::Invite;
+use blabber_core::invite::{Invite, SpaceInvite};
 use blabber_core::node::Node;
 use blabber_core::storage::{sanitize_path_component, NodeStorage};
 use blabber_core::AppEvent;
@@ -226,7 +226,7 @@ impl BlabberClient {
 
     // -- spaces ------------------------------------------------------------
 
-    pub fn create_server(&self, name: String) -> FfiResult<SpaceInfoFfi> {
+    pub fn create_server(&self, name: String, encrypted: bool) -> FfiResult<SpaceInfoFfi> {
         let name = name.trim();
         if name.is_empty() {
             return Err("Server name cannot be empty".into());
@@ -234,9 +234,9 @@ impl BlabberClient {
         self.block_on(async {
             let guard = self.node.lock().await;
             let node = require_node(&guard)?;
-            let space = node.create_space(name).await?;
+            let space = if encrypted { node.create_space_v2(name).await? } else { node.create_space(name).await? };
             node.persist_space(&space).await?;
-            Ok(SpaceInfoFfi { id: space.id().to_string(), name: space.name().to_string() })
+            Ok(SpaceInfoFfi::from(&space))
         })
     }
 
@@ -246,13 +246,21 @@ impl BlabberClient {
         if ticket.is_empty() {
             return Err("Invite ticket cannot be empty".into());
         }
-        let invite = Invite::deserialize_invite(ticket.to_string())?;
+        let v2 = SpaceInvite::deserialize_invite(ticket.to_string()).ok();
+        let legacy = match v2 {
+            Some(_) => None,
+            None => Some(Invite::deserialize_invite(ticket.to_string())?),
+        };
         self.block_on(async {
             let guard = self.node.lock().await;
             let node = require_node(&guard)?;
-            let space = node.join_space(invite).await?;
+            let space = match (v2, legacy) {
+                (Some(invite), _) => node.join_space_v2(invite).await?,
+                (None, Some(invite)) => node.join_space(invite).await?,
+                (None, None) => return Err("invalid invite".into()),
+            };
             node.persist_space(&space).await?;
-            Ok(SpaceInfoFfi { id: space.id().to_string(), name: space.name().to_string() })
+            Ok(SpaceInfoFfi::from(&space))
         })
     }
 
@@ -278,6 +286,9 @@ impl BlabberClient {
         self.block_on(async {
             let guard = self.node.lock().await;
             let space = require_node(&guard)?.space(space_id)?;
+            if !space.is_legacy() {
+                return Ok(space.create_space_invite().await?.serialize_invite()?);
+            }
             Ok(space.create_invite().await?.serialize_invite()?)
         })
     }
@@ -288,6 +299,91 @@ impl BlabberClient {
             let guard = self.node.lock().await;
             let space = require_node(&guard)?.space(space_id)?;
             Ok(space.create_relay_invite().await?.serialize_invite()?)
+        })
+    }
+
+    pub fn join_requests(&self, space_id: String) -> FfiResult<Vec<JoinRequestFfi>> {
+        let space_id = parse_uuid(&space_id)?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            Ok(require_node(&guard)?.join_requests(space_id).await?.into_iter().map(Into::into).collect())
+        })
+    }
+
+    pub fn admit(&self, space_id: String, device: String, identity: String) -> FfiResult<()> {
+        let space_id = parse_uuid(&space_id)?;
+        let device = device.parse::<iroh_docs::AuthorId>()?;
+        let identity = identity.parse::<iroh::EndpointId>().map_err(anyhow::Error::from)?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            Ok(require_node(&guard)?.admit(space_id, device, identity).await?)
+        })
+    }
+
+    pub fn make_admin(&self, space_id: String, device: String, wait: bool) -> FfiResult<()> {
+        let space_id = parse_uuid(&space_id)?;
+        let device = device.parse::<iroh_docs::AuthorId>()?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            Ok(require_node(&guard)?.make_admin(space_id, device, wait).await?)
+        })
+    }
+
+    pub fn remove_device(&self, space_id: String, device: String) -> FfiResult<()> {
+        let space_id = parse_uuid(&space_id)?;
+        let device = device.parse::<iroh_docs::AuthorId>()?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            Ok(require_node(&guard)?.remove_device(space_id, device).await?)
+        })
+    }
+
+    pub fn remove_member(&self, space_id: String, identity: String) -> FfiResult<u32> {
+        let space_id = parse_uuid(&space_id)?;
+        let identity = identity.parse::<iroh::EndpointId>().map_err(anyhow::Error::from)?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            let removed = require_node(&guard)?.remove_member(space_id, identity).await?;
+            Ok(u32::try_from(removed).unwrap_or(u32::MAX))
+        })
+    }
+
+    pub fn approve_relay(&self, space_id: String, endpoint: String, name: String) -> FfiResult<()> {
+        let space_id = parse_uuid(&space_id)?;
+        let endpoint = endpoint.trim().parse::<iroh::EndpointId>().map_err(anyhow::Error::from)?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            require_node(&guard)?.approve_relay(space_id, endpoint, name).await?;
+            Ok(())
+        })
+    }
+
+    pub fn remove_relay(&self, space_id: String, endpoint: String) -> FfiResult<()> {
+        let space_id = parse_uuid(&space_id)?;
+        let endpoint = endpoint.trim().parse::<iroh::EndpointId>().map_err(anyhow::Error::from)?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            require_node(&guard)?.remove_relay(space_id, endpoint).await?;
+            Ok(())
+        })
+    }
+
+    pub fn remove_broken_space(&self, space_id: String) -> FfiResult<()> {
+        let space_id = parse_uuid(&space_id)?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            Ok(require_node(&guard)?.remove_broken_space(space_id).await?)
+        })
+    }
+
+    pub fn rejoin_broken_space(&self, space_id: String) -> FfiResult<SpaceInfoFfi> {
+        let space_id = parse_uuid(&space_id)?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            let node = require_node(&guard)?;
+            let space = node.rejoin_broken_space(space_id).await?;
+            node.persist_space(&space).await?;
+            Ok(SpaceInfoFfi::from(&space))
         })
     }
 

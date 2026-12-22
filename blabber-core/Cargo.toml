@@ -10,6 +10,7 @@ rand = { workspace = true }
 zeroize = { workspace = true }
 blake3 = { workspace = true }
 anyhow = { workspace = true }
+p2panda-encryption = { version = "0.8.3", default-features = false, features = ["message_scheme"] }
 cpal = { version = "0.15", optional = true }
 symphonia = { version = "0.5", features = ["mp3"], optional = true }
 

@@ -18,6 +18,7 @@ struct ChatView: View {
     @State private var showPhotoPicker = false
     @State private var showFileImporter = false
     @State private var showMembers = false
+    @State private var memberAction: MemberViewFfi?
     @State private var lightbox: UIImage?
     /// Bumped to make the message list jump to the newest message.
     @State private var scrollToBottom = 0
@@ -47,7 +48,7 @@ struct ChatView: View {
                 SectionTitle(text: "\(count) Members" + (relays > 0 ? " · \(relays) Relay\(relays > 1 ? "s" : "")" : ""),
                              color: Theme.title)
             } content: {
-                MemberList(spaceId: spaceId)
+                MemberList(spaceId: spaceId, act: { memberAction = $0 })
             }
 
             if let lightbox {
@@ -75,11 +76,21 @@ struct ChatView: View {
             }
         }
         .onDisappear { Task { await service.setActiveRoom(spaceId: nil, roomId: nil) } }
+        .pxDialog(isPresented: memberActionBinding, title: memberAction.map { $0.isRelay ? "Remove relay \"\($0.displayName)\"?" : "\"\($0.displayName)\"" } ?? "") {
+            if let member = memberAction {
+                MemberActionForm(spaceId: spaceId, member: member) { memberAction = nil }
+                    .id(member.authorId)
+            }
+        }
         .photosPicker(isPresented: $showPhotoPicker, selection: $photoItem, matching: .images)
         .onChange(of: photoItem) { _, item in Task { await attach(item) } }
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { result in
             if case let .success(url) = result { Task { await attachFile(url) } }
         }
+    }
+
+    private var memberActionBinding: Binding<Bool> {
+        Binding(get: { memberAction != nil }, set: { if !$0 { memberAction = nil } })
     }
 
     private var header: some View {
@@ -332,6 +343,7 @@ private struct MessageContentView: View {
 private struct MemberList: View {
     @EnvironmentObject var service: BlabberService
     let spaceId: String
+    let act: (MemberViewFfi) -> Void
 
     private var members: [MemberViewFfi] {
         service.members(spaceId).sorted {
@@ -357,10 +369,15 @@ private struct MemberList: View {
                                 .offset(x: 4, y: 4)
                         }
                         (Text(m.displayName).foregroundColor(Theme.foreground)
-                         + Text(m.isMe ? " (you)" : m.isRelay ? " (relay)" : "").foregroundColor(Theme.mutedFg))
+                         + Text(m.isMe ? " (you)" : m.isRelay ? " (relay)" : "").foregroundColor(Theme.mutedFg)
+                         + Text(service.isSpaceAdmin(spaceId, authorId: m.authorId) ? " (admin)" : "").foregroundColor(Theme.mutedFg))
                             .font(Theme.font(17))
                             .lineLimit(1)
                         Spacer(minLength: 0)
+                        if service.isAdmin(spaceId) && !service.isSpaceAdmin(spaceId, authorId: m.authorId) {
+                            PxIconButton(icon: "trash-2", color: Theme.mutedFg, scale: 2.0 / 3.0) { act(m) }
+                                .frame(width: 36, height: 36)
+                        }
                     }
                 }
                 if members.isEmpty {
@@ -372,6 +389,69 @@ private struct MemberList: View {
             .padding(.leading, 16)
             .padding(.trailing, 12)
             .padding(.top, 18)
+        }
+    }
+}
+
+/// What the admin of an encrypted space can do with a member or relay
+/// (`MemberList.vue`'s remove dialog).
+private struct MemberActionForm: View {
+    @EnvironmentObject var service: BlabberService
+    let spaceId: String
+    let member: MemberViewFfi
+    let close: () -> Void
+
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(member.isRelay
+                 ? "Members no longer list it or fetch from it first, and it can't be approved again. It keeps what it already synced."
+                 : "\"Make admin\" hands the admin role to this device; you stay a member. A removed device reads nothing sent after its removal and can't be admitted again. \"All their devices\" removes every device this person was admitted with.")
+                .font(Theme.font(14))
+                .foregroundStyle(Theme.mutedFg)
+            if let error {
+                Text(error).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+            }
+            if member.isRelay {
+                destructive("Remove relay") { try await service.removeRelay(spaceId: spaceId, endpoint: member.endpointId) }
+            } else {
+                PxButton(busy ? "Working..." : "Make admin", isEnabled: !busy) {
+                    busy = true
+                    error = nil
+                    Task {
+                        do {
+                            try await service.makeAdmin(spaceId: spaceId, device: member.authorId, wait: false)
+                            close()
+                        } catch {
+                            self.error = error.blabberMessage
+                        }
+                        busy = false
+                    }
+                }
+                destructive("This device") { try await service.removeDevice(spaceId: spaceId, device: member.authorId) }
+                destructive("All their devices") { try await service.removeMember(spaceId: spaceId, identity: member.endpointId) }
+            }
+            PxButton("Cancel", isEnabled: !busy, action: close)
+        }
+    }
+
+    private func destructive(_ title: String, _ action: @escaping () async throws -> Void) -> some View {
+        PxButton(frame: "button", isEnabled: !busy) {
+            busy = true
+            error = nil
+            Task {
+                do {
+                    try await action()
+                    close()
+                } catch {
+                    self.error = error.blabberMessage
+                }
+                busy = false
+            }
+        } label: {
+            Text(busy ? "Removing..." : title).foregroundStyle(Theme.destructive)
         }
     }
 }

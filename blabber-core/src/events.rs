@@ -50,6 +50,11 @@ pub enum AppEvent {
     SpaceAdded { // a space created, joined or loaded into node
         space_id: Uuid,
         space_name: String,
+        admin: Option<String>,
+        device: Option<String>,
+    },
+    JoinRequestsChanged {
+        space_id: Uuid,
     },
     SpaceRemoved { // node left a space
         space_id: Uuid,

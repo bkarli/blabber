@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
@@ -17,7 +17,10 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::call_rooms::CallRoom;
-use crate::invite::{Invite, RelayInvite};
+use crate::fs_group::FsEvent;
+use crate::group_space::{CallRoomGrant, Grants, GroupParams, GroupSpace, JOIN_PREFIX, RoomGrant};
+use crate::invite::{Invite, RelayInvite, SpaceInvite, StoredSpace};
+use crate::message_store::MessageStoreRoot;
 use crate::presence::{MemberView, Presence};
 use crate::room::Room;
 use crate::sealed_doc::{self, Change, Scan, SealedDoc};
@@ -33,6 +36,8 @@ const ROOM_PREFIX: &str = "room/";
 const ROOM_RELAY_PREFIX: &str = "room-relay/";
 const CALLROOM_PREFIX: &str = "callroom/";
 const CALLROOM_RELAY_PREFIX: &str = "callroom-relay/";
+const GROUP_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+const CATCH_UP_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Member {
@@ -108,6 +113,14 @@ impl From<&CallRoom> for RoomInfo {
     }
 }
 
+#[derive(Serialize, Debug, Clone)]
+pub struct JoinRequestView {
+    pub device: String,
+    pub display_name: String,
+    pub endpoint_id: String,
+    pub known_identity: bool,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SpaceSnapshot {
     pub id: Uuid,
@@ -116,6 +129,8 @@ pub struct SpaceSnapshot {
     pub call_rooms: Vec<RoomInfo>,
     pub members: Vec<MemberView>,
     pub participants: HashMap<Uuid, Vec<String>>,
+    pub admin: Option<String>,
+    pub device: Option<String>,
 }
 
 #[derive(Clone)]
@@ -145,6 +160,8 @@ pub struct Space {
 
     /// Every background watcher of this space and its rooms.
     watch_handles: Arc<StdMutex<Option<Vec<JoinHandle<()>>>>>,
+    message_store: Arc<OnceLock<MessageStoreRoot>>,
+    group: Option<Arc<GroupSpace>>,
 }
 
 impl Space {
@@ -256,7 +273,59 @@ impl Space {
             member_cache: Default::default(),
             online: Default::default(),
             watch_handles: Arc::new(StdMutex::new(Some(Vec::new()))),
+            message_store: Default::default(),
+            group: None,
         }
+    }
+
+    pub(crate) async fn new_group(docs: &Docs, blobs: FsStore, id: Uuid, name: impl Into<String>, params: GroupParams) -> Result<Self> {
+        let info = docs.create().await?;
+        let members = docs.create().await?;
+        let group = GroupSpace::open(docs, &members, &blobs, id, params).await?;
+        if let Err(e) = group.ensure_join_request(&members, &blobs).await {
+            group.close().await;
+            return Err(e);
+        }
+        let mut space = Self::assemble(docs, blobs, id, name.into(), info, members, None, Some(group.device()));
+        space.group = Some(Arc::new(group));
+        Ok(space)
+    }
+
+    pub(crate) async fn from_space_invite(
+        docs: &Docs,
+        blobs: FsStore,
+        invite: &SpaceInvite,
+        params: GroupParams,
+    ) -> Result<Self> {
+        let info = docs.import(invite.info_ticket.parse::<DocTicket>()?).await?;
+        let ticket = invite.member_ticket.parse::<DocTicket>()?;
+        let members = docs.import_namespace(ticket.capability).await?;
+        let group = GroupSpace::open(docs, &members, &blobs, invite.space_id, params).await?;
+        let started = async {
+            group.ensure_join_request(&members, &blobs).await?;
+            members.start_sync(ticket.nodes).await
+        }
+        .await;
+        if let Err(e) = started {
+            group.close().await;
+            return Err(e);
+        }
+        let mut space = Self::assemble(
+            docs,
+            blobs,
+            invite.space_id,
+            invite.space_name.clone(),
+            info,
+            members,
+            None,
+            Some(group.device()),
+        );
+        space.group = Some(Arc::new(group));
+        Ok(space)
+    }
+
+    fn is_relay(&self) -> bool {
+        self.sealed.is_none() && self.group.is_none()
     }
 
     fn sealed(&self) -> Result<&Sealed> {
@@ -318,7 +387,13 @@ impl Space {
     /// locally-only, so the departure reaches every peer syncing `members`.
     /// A keyless relay announced itself under `relay/`, a member under `member/`.
     async fn remove_self_as_member(&self, author: AuthorId) -> Result<()> {
-        let prefix = if self.sealed.is_some() { MEMBER_PREFIX } else { RELAY_PREFIX };
+        let prefix = if self.sealed.is_some() {
+            MEMBER_PREFIX
+        } else if self.group.is_some() {
+            JOIN_PREFIX
+        } else {
+            RELAY_PREFIX
+        };
         let key = format!("{prefix}{author}");
         self.members.del(author, key.into_bytes()).await?;
         Ok(())
@@ -343,6 +418,16 @@ impl Space {
         Ok(())
     }
 
+    pub(crate) async fn call_peers(&self) -> Result<HashSet<String>> {
+        Ok(self
+            .list_members()
+            .await?
+            .into_iter()
+            .filter(|member| !member.is_relay)
+            .map(|member| member.endpoint_id)
+            .collect())
+    }
+
     /// Current members: the sealed member records (only if we hold the key)
     /// plus every relay's cleartext presence entry.
     pub async fn list_members(&self) -> Result<Vec<Member>> {
@@ -354,6 +439,10 @@ impl Space {
                     members.push(member);
                 }
             }
+        }
+        if let Some(group) = &self.group {
+            members.extend(group.members(&self.members, &self.blobs).await?);
+            return Ok(members);
         }
 
         // cleartext relay presence, readable by anyone syncing this doc
@@ -485,6 +574,8 @@ impl Space {
             call_rooms: call_rooms.iter().map(RoomInfo::from).collect(),
             members: self.members(presence).await,
             participants,
+            admin: self.group_admin().map(|admin| admin.to_string()),
+            device: self.group.as_ref().map(|group| group.device().to_string()),
         }
     }
 
@@ -530,9 +621,43 @@ impl Space {
         let _ = events.send(AppEvent::MemberLeft { space_id: self.id, author_id });
     }
 
+    async fn refresh_members(&self, group: &GroupSpace, events: &broadcast::Sender<AppEvent>, presence: &Presence) {
+        let members = match group.members(&self.members, &self.blobs).await {
+            Ok(members) => members,
+            Err(e) => {
+                eprintln!("[{}] failed to read the members: {e:#}", self.name);
+                return;
+            }
+        };
+        let online = self.online.lock().unwrap().clone();
+        let mut peers: Vec<(bool, EndpointId)> =
+            members.iter().filter_map(|member| self.peer(member).map(|peer| (member.is_relay, peer.id))).collect();
+        peers.sort_by_key(|(relay, peer)| (*relay, !online.contains(peer)));
+        group.set_peers(peers.into_iter().map(|(_, peer)| peer).collect()).await;
+        let cached: Vec<Member> = self.member_cache.lock().await.clone();
+        for old in &cached {
+            if !members.iter().any(|m| m.author_id == old.author_id) {
+                self.member_left(old.author_id.clone(), events).await;
+            }
+        }
+        for member in members {
+            let known = cached.iter().any(|old| {
+                old.author_id == member.author_id
+                    && old.endpoint_id == member.endpoint_id
+                    && old.display_name == member.display_name
+            });
+            if !known {
+                self.member_joined(member, events, presence).await;
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ rooms
 
     pub async fn create_room(&self, node: &Node, author: AuthorId, name: impl Into<String>) -> Result<Room> {
+        if let Some(group) = &self.group {
+            return self.create_group_room(group, node, author, name.into()).await;
+        }
         let sealed = self.sealed().context("cannot create a room")?;
         let name = name.into();
         let room = Room::new(&self.docs, self.blobs.clone(), name.clone(), self.key.clone()).await?;
@@ -579,6 +704,9 @@ impl Space {
     }
 
     pub async fn create_call_room(&self, node: &Node, author: AuthorId, name: impl Into<String>) -> Result<CallRoom> {
+        if let Some(group) = &self.group {
+            return self.create_group_call_room(group, node, author, name.into()).await;
+        }
         let sealed = self.sealed().context("cannot create a call room")?;
         let name = name.into();
         let room = CallRoom::new(&self.docs, name.clone(), self.key.clone()).await?;
@@ -616,6 +744,110 @@ impl Space {
         });
 
         Ok(room)
+    }
+
+    async fn create_group_room(&self, group: &GroupSpace, node: &Node, author: AuthorId, name: String) -> Result<Room> {
+        group.require_admin("creates rooms")?;
+        let key = Arc::new(Zeroizing::new(rand::rng().random::<[u8; 32]>()));
+        let room = Room::new(&self.docs, self.blobs.clone(), name.clone(), Some(key.clone())).await?.with_group(self.group.clone());
+
+        let messages_ticket = room.messages.share(ShareMode::Write, AddrInfoOptions::RelayAndAddresses).await?;
+        let media_ticket = room.media.share(ShareMode::Write, AddrInfoOptions::RelayAndAddresses).await?;
+        let relay_record = RoomRelayRecord {
+            id: room.id,
+            messages_ticket: room.messages.share(ShareMode::Read, AddrInfoOptions::RelayAndAddresses).await?.to_string(),
+            media_ticket: room.media.share(ShareMode::Read, AddrInfoOptions::RelayAndAddresses).await?.to_string(),
+        };
+
+        let relay_key = format!("{ROOM_RELAY_PREFIX}{}", room.id);
+        self.info
+            .set_bytes(author, relay_key.into_bytes(), postcard::to_allocvec(&relay_record)?)
+            .await?;
+        self.rooms.lock().await.push(room.clone());
+        if let Err(e) = self.watch_room(&room, &node.events).await {
+            self.rooms.lock().await.retain(|known| known.id != room.id);
+            return Err(e);
+        }
+        let granted = group
+            .grant(|grants| {
+                grants.rooms.push(RoomGrant {
+                    id: room.id,
+                    name,
+                    messages_ticket: messages_ticket.to_string(),
+                    media_ticket: media_ticket.to_string(),
+                    key: **key,
+                })
+            })
+            .await;
+        if let Err(e) = granted {
+            self.rooms.lock().await.retain(|known| known.id != room.id);
+            return Err(e);
+        }
+
+        let _ = node.events.send(AppEvent::NewRoom {
+            space_id: self.id,
+            room_id: room.id,
+            room_name: room.name.clone(),
+        });
+        Ok(room)
+    }
+
+    async fn create_group_call_room(&self, group: &GroupSpace, node: &Node, author: AuthorId, name: String) -> Result<CallRoom> {
+        group.require_admin("creates call rooms")?;
+        let key = Arc::new(Zeroizing::new(rand::rng().random::<[u8; 32]>()));
+        let room = CallRoom::new(&self.docs, name.clone(), Some(key.clone())).await?;
+
+        let ticket = room.call_log.share(ShareMode::Write, AddrInfoOptions::RelayAndAddresses).await?;
+        let relay_record = CallRoomRelayRecord {
+            id: room.id,
+            ticket: room.call_log.share(ShareMode::Read, AddrInfoOptions::RelayAndAddresses).await?.to_string(),
+        };
+
+        let relay_key = format!("{CALLROOM_RELAY_PREFIX}{}", room.id);
+        self.info
+            .set_bytes(author, relay_key.into_bytes(), postcard::to_allocvec(&relay_record)?)
+            .await?;
+        self.call_rooms.lock().await.push(room.clone());
+        let granted = group
+            .grant(|grants| {
+                grants.call_rooms.push(CallRoomGrant {
+                    id: room.id,
+                    name,
+                    ticket: ticket.to_string(),
+                    key: **key,
+                })
+            })
+            .await;
+        if let Err(e) = granted {
+            self.call_rooms.lock().await.retain(|known| known.id != room.id);
+            return Err(e);
+        }
+
+        self.watch_call_room(&room, &node.events).await?;
+        let _ = node.events.send(AppEvent::NewCallRoom {
+            space_id: self.id,
+            room_id: room.id,
+            room_name: room.name.clone(),
+        });
+        Ok(room)
+    }
+
+    async fn add_grants(&self, grants: &Grants, events: &broadcast::Sender<AppEvent>) {
+        for room in &grants.rooms {
+            let key = Some(Arc::new(Zeroizing::new(room.key)));
+            if let Err(e) = self
+                .add_room(room.id, room.name.clone(), &room.messages_ticket, &room.media_ticket, key, events)
+                .await
+            {
+                eprintln!("[{}] failed to add room {}: {e:#}", self.name, room.id);
+            }
+        }
+        for room in &grants.call_rooms {
+            let key = Some(Arc::new(Zeroizing::new(room.key)));
+            if let Err(e) = self.add_call_room(room.id, room.name.clone(), &room.ticket, key, events).await {
+                eprintln!("[{}] failed to add call room {}: {e:#}", self.name, room.id);
+            }
+        }
     }
 
     /// A text room of this space by id.
@@ -656,6 +888,7 @@ impl Space {
         name: String,
         messages_ticket: &str,
         media_ticket: &str,
+        key: Option<Arc<Zeroizing<[u8; 32]>>>,
         events: &broadcast::Sender<AppEvent>,
     ) -> Result<()> {
         if self.is_known_room(id).await {
@@ -669,16 +902,17 @@ impl Space {
             name,
             messages_ticket.parse::<DocTicket>()?,
             media_ticket.parse::<DocTicket>()?,
-            self.key.clone(),
+            key,
         )
-        .await?;
+        .await?
+        .with_group(self.group.clone());
 
         self.rooms.lock().await.push(room.clone());
         self.watch_room(&room, events).await?;
         let peers = self.member_cache.lock().await.iter().filter_map(|m| self.peer(m)).collect();
         self.sync_with(vec![room.messages.clone(), room.media.clone()], peers).await;
 
-        if self.sealed.is_some() {
+        if !self.is_relay() {
             let _ = events.send(AppEvent::NewRoom {
                 space_id: self.id,
                 room_id: room.id,
@@ -694,20 +928,21 @@ impl Space {
         id: Uuid,
         name: String,
         ticket: &str,
+        key: Option<Arc<Zeroizing<[u8; 32]>>>,
         events: &broadcast::Sender<AppEvent>,
     ) -> Result<()> {
         if self.is_known_call_room(id).await {
             return Ok(());
         }
 
-        let room = CallRoom::from_ticket(&self.docs, id, name, ticket.parse::<DocTicket>()?, self.key.clone()).await?;
+        let room = CallRoom::from_ticket(&self.docs, id, name, ticket.parse::<DocTicket>()?, key).await?;
 
         self.call_rooms.lock().await.push(room.clone());
         self.watch_call_room(&room, events).await?;
         let peers = self.member_cache.lock().await.iter().filter_map(|m| self.peer(m)).collect();
         self.sync_with(vec![room.call_log.clone()], peers).await;
 
-        if self.sealed.is_some() {
+        if !self.is_relay() {
             let _ = events.send(AppEvent::NewCallRoom {
                 space_id: self.id,
                 room_id: room.id,
@@ -719,7 +954,8 @@ impl Space {
 
     async fn watch_room(&self, room: &Room, events: &broadcast::Sender<AppEvent>) -> Result<()> {
         let label = format!("{}/{}", self.name, room.name);
-        if let Some(handle) = room.watch(events.clone(), label, self.id).await? {
+        let store = self.message_store.get().cloned();
+        if let Some(handle) = room.watch(events.clone(), label, self.id, store).await? {
             self.keep(handle);
         }
         Ok(())
@@ -729,6 +965,16 @@ impl Space {
         let label = format!("{}/call/{}", self.name, room.name);
         self.keep(room.watch(events.clone(), self.blobs.clone(), label, self.id).await?);
         Ok(())
+    }
+
+    pub(crate) fn set_message_store(&self, root: MessageStoreRoot) {
+        let _ = self.message_store.set(root);
+    }
+
+    pub(crate) fn seed_group_entries(&self, endpoint: &iroh::Endpoint) {
+        if self.is_relay() {
+            self.keep(tokio::spawn(crate::fs_group::seed(self.members.clone(), self.blobs.clone(), endpoint.clone())));
+        }
     }
 
     fn keep(&self, handle: JoinHandle<()>) {
@@ -758,6 +1004,9 @@ impl Space {
                 let _ = handle.await;
             }
         }
+        if let Some(group) = &self.group {
+            group.close().await;
+        }
     }
 
     // --------------------------------------------------------------- watching
@@ -771,15 +1020,24 @@ impl Space {
         self.member_cache.lock().await.clear();
 
         self.keep(self.watch_presence(events.clone(), presence.clone()).await?);
-        self.keep(self.watch_relay_members(events.clone(), presence.clone()).await?);
 
-        match &self.sealed {
-            Some(sealed) => {
+        match (&self.sealed, &self.group) {
+            (Some(sealed), _) => {
+                self.keep(self.watch_relay_members(events.clone(), presence.clone()).await?);
                 self.keep(self.watch_members(sealed, events.clone(), presence).await?);
                 self.keep(self.watch_rooms(sealed, events.clone()).await?);
                 self.keep(self.watch_call_rooms(sealed, events).await?);
             }
-            None => {
+            (None, Some(group)) => {
+                self.add_grants(&group.grants().await, &events).await;
+                let (signal, signals) = tokio::sync::mpsc::unbounded_channel();
+                self.keep(self.watch_joins(signal).await?);
+                if let Some(handle) = self.watch_group(group.clone(), signals, events, presence) {
+                    self.keep(handle);
+                }
+            }
+            (None, None) => {
+                self.keep(self.watch_relay_members(events.clone(), presence).await?);
                 self.keep(self.watch_relay_rooms(events.clone()).await?);
                 self.keep(self.watch_relay_call_rooms(events).await?);
             }
@@ -819,6 +1077,105 @@ impl Space {
             .await
     }
 
+    async fn watch_joins(&self, signal: tokio::sync::mpsc::UnboundedSender<()>) -> Result<JoinHandle<()>> {
+        let label = format!("{}/joins", self.name);
+        sealed_doc::watch_available_with(self.members.clone(), self.blobs.clone(), label, JOIN_PREFIX, Scan::OwnKeys, move |_entry| {
+            let _ = signal.send(());
+            async {}
+        })
+        .await
+    }
+
+    fn watch_group(
+        &self,
+        group: Arc<GroupSpace>,
+        mut signals: tokio::sync::mpsc::UnboundedReceiver<()>,
+        events: broadcast::Sender<AppEvent>,
+        presence: Presence,
+    ) -> Option<JoinHandle<()>> {
+        let mut deliveries = group.take_deliveries()?;
+        let space = self.clone();
+        Some(tokio::spawn(async move {
+            let mut tick = tokio::time::interval(GROUP_SWEEP_INTERVAL);
+            let mut signalling = true;
+            loop {
+                tokio::select! {
+                    delivery = deliveries.recv() => {
+                        let Some(delivery) = delivery else { return };
+                        space.on_delivery(&group, &delivery.event, &events).await;
+                        if let Err(e) = group.ack(delivery.tag).await {
+                            eprintln!("[{}] failed to acknowledge group event {}: {e:#}", space.name, delivery.tag);
+                        }
+                    }
+                    signal = signals.recv(), if signalling => {
+                        if signal.is_none() {
+                            signalling = false;
+                            continue;
+                        }
+                        while signals.try_recv().is_ok() {}
+                        if group.is_admin() {
+                            let _ = events.send(AppEvent::JoinRequestsChanged { space_id: space.id });
+                        }
+                    }
+                    _ = group.changed.notified() => {
+                        let _ = events.send(AppEvent::JoinRequestsChanged { space_id: space.id });
+                    }
+                    _ = tick.tick() => {
+                        group.take_over_info(&space.docs).await;
+                        if group.invite_stale() {
+                            group.rewrite_stored_invite(space.encrypted_invite(group.invite_key()).await);
+                        }
+                        space.add_grants(&group.grants().await, &events).await;
+                        group.rotate_if_due().await;
+                    }
+                }
+                group.sweep_departed(&space.members).await;
+                space.refresh_members(&group, &events, &presence).await;
+            }
+        }))
+    }
+
+    async fn on_delivery(&self, group: &GroupSpace, event: &FsEvent, events: &broadcast::Sender<AppEvent>) {
+        match event {
+            FsEvent::Message { id, sender, plaintext, by_admin } => {
+                group.confirm(*sender, *by_admin);
+                let Some(grants) = group.read_grants(*by_admin, plaintext) else {
+                    let Some((room_id, message)) = group.read_chat(id, plaintext) else { return };
+                    match self.room(room_id).await {
+                        Ok(room) => room.deliver(message, events, self.id).await,
+                        Err(e) => eprintln!("[{}] dropping message {}: {e:#}", self.name, message.id),
+                    }
+                    return;
+                };
+                let new = loop {
+                    match group.merge(&grants).await {
+                        Ok(new) => break new,
+                        Err(e) => {
+                            eprintln!("[{}] failed to store room grants, retrying: {e:#}", self.name);
+                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        }
+                    }
+                };
+                self.add_grants(&new, events).await;
+            }
+            FsEvent::AdminChanged { admin } => {
+                let admin = AuthorId::from(admin.0);
+                group.admin_changed(&self.docs, admin).await;
+                group.rewrite_stored_invite(self.encrypted_invite(group.invite_key()).await);
+                let _ = events.send(AppEvent::SpaceAdded {
+                    space_id: self.id,
+                    space_name: self.name.clone(),
+                    admin: Some(admin.to_string()),
+                    device: Some(group.device().to_string()),
+                });
+                group.changed.notify_one();
+            }
+            FsEvent::MembersChanged { .. } | FsEvent::RemovedOurselves => {}
+            FsEvent::Dropped { id, reason } => eprintln!("[{}] group message {id} dropped: {reason}", self.name),
+            FsEvent::BundleRefused { member, reason } => eprintln!("[{}] key bundle of {member:?} refused: {reason}", self.name),
+        }
+    }
+
     /// Relays' cleartext presence entries. Watched by everyone, relays included.
     async fn watch_relay_members(&self, events: broadcast::Sender<AppEvent>, presence: Presence) -> Result<JoinHandle<()>> {
         let space = self.clone();
@@ -846,12 +1203,51 @@ impl Space {
     /// Online/offline: gossip neighbours of the members doc. These aren't
     /// entries, so this is the one place that needs the raw event stream.
     async fn watch_presence(&self, events: broadcast::Sender<AppEvent>, presence: Presence) -> Result<JoinHandle<()>> {
+        let (reconnected, mut peers) = tokio::sync::mpsc::unbounded_channel::<EndpointId>();
+        let catch_up = self.clone();
+        self.keep(tokio::spawn(async move {
+            let mut caught_up: HashMap<EndpointId, tokio::time::Instant> = HashMap::new();
+            let mut waiting: HashSet<EndpointId> = HashSet::new();
+            loop {
+                let next = waiting.iter().filter_map(|peer| caught_up.get(peer)).min().map(|at| *at + CATCH_UP_COOLDOWN);
+                tokio::select! {
+                    peer = peers.recv() => match peer {
+                        Some(peer) => {
+                            waiting.insert(peer);
+                        }
+                        None => return,
+                    },
+                    _ = tokio::time::sleep_until(next.unwrap_or_else(tokio::time::Instant::now)), if next.is_some() => {}
+                }
+                while let Ok(peer) = peers.try_recv() {
+                    waiting.insert(peer);
+                }
+                let now = tokio::time::Instant::now();
+                caught_up.retain(|_, at| now.duration_since(*at) < CATCH_UP_COOLDOWN);
+                let mut batch: HashSet<EndpointId> = waiting.iter().filter(|peer| !caught_up.contains_key(*peer)).copied().collect();
+                waiting.retain(|peer| caught_up.contains_key(peer));
+                if catch_up.group.is_some() {
+                    let members: HashSet<String> =
+                        catch_up.member_cache.lock().await.iter().map(|m| m.endpoint_id.clone()).collect();
+                    batch.retain(|peer| members.contains(&peer.to_string()));
+                }
+                if batch.is_empty() {
+                    continue;
+                }
+                let docs = catch_up.all_docs().await;
+                for peer in batch {
+                    caught_up.insert(peer, now);
+                    catch_up.sync_with(docs.clone(), vec![EndpointAddr::new(peer)]).await;
+                }
+            }
+        }));
         let space = self.clone();
         let label = format!("{}/presence", self.name);
         sealed_doc::watch_doc(self.members.clone(), label, move |event| {
             let space = space.clone();
             let events = events.clone();
             let presence = presence.clone();
+            let reconnected = reconnected.clone();
             async move {
                 let (peer, online) = match event {
                     LiveEvent::NeighborUp(peer) => (peer, true),
@@ -860,9 +1256,7 @@ impl Space {
                 };
                 space.set_online(peer, online, &events, &presence).await;
                 if online {
-                    // A (re)connected peer: catch up on every other doc too,
-                    // whose own links may have dropped with the old connection.
-                    space.sync_with(space.all_docs().await, vec![EndpointAddr::new(peer)]).await;
+                    let _ = reconnected.send(peer);
                 }
             }
         })
@@ -882,7 +1276,7 @@ impl Space {
                     let Ok(record) = postcard::from_bytes::<RoomRecord>(&plaintext) else { return };
                     let id = record.id;
                     if let Err(e) = space
-                        .add_room(id, record.name, &record.messages_ticket, &record.media_ticket, &events)
+                        .add_room(id, record.name, &record.messages_ticket, &record.media_ticket, space.key.clone(), &events)
                         .await
                     {
                         eprintln!("[{}] failed to add room {id}: {e:#}", space.name);
@@ -904,7 +1298,7 @@ impl Space {
                     let Change::Put(plaintext) = change else { return };
                     let Ok(record) = postcard::from_bytes::<CallRoomRecord>(&plaintext) else { return };
                     let id = record.id;
-                    if let Err(e) = space.add_call_room(id, record.name, &record.ticket, &events).await {
+                    if let Err(e) = space.add_call_room(id, record.name, &record.ticket, space.key.clone(), &events).await {
                         eprintln!("[{}] failed to add call room {id}: {e:#}", space.name);
                     }
                 }
@@ -928,7 +1322,7 @@ impl Space {
                 let id = record.id;
                 // the relay never learns the real name; the id stands in
                 if let Err(e) = space
-                    .add_room(id, id.to_string(), &record.messages_ticket, &record.media_ticket, &events)
+                    .add_room(id, id.to_string(), &record.messages_ticket, &record.media_ticket, None, &events)
                     .await
                 {
                     eprintln!("[{}] failed to add relay room {id}: {e:#}", space.name);
@@ -952,7 +1346,7 @@ impl Space {
                 let Ok(bytes) = space.blobs.blobs().get_bytes(entry.content_hash()).await else { return };
                 let Ok(record) = postcard::from_bytes::<CallRoomRelayRecord>(&bytes) else { return };
                 let id = record.id;
-                if let Err(e) = space.add_call_room(id, id.to_string(), &record.ticket, &events).await {
+                if let Err(e) = space.add_call_room(id, id.to_string(), &record.ticket, None, &events).await {
                     eprintln!("[{}] failed to add relay call room {id}: {e:#}", space.name);
                 }
             }
@@ -973,6 +1367,10 @@ impl Space {
     /// This space's invite, encrypted for local storage. Picks a real `Invite`
     /// or a keyless `RelayInvite` depending on whether this space has a key.
     pub async fn encrypted_invite(&self, storage_key: &[u8; 32]) -> Result<Vec<u8>> {
+        if let Some(group) = &self.group {
+            let stored = StoredSpace { invite: SpaceInvite::from_space(self).await?, device: *group.device_secret() };
+            return stored.serialize_encrypted(storage_key);
+        }
         if self.key.is_some() {
             self.create_invite().await?.serialize_invite_encrypted(storage_key)
         } else {
@@ -1006,6 +1404,57 @@ impl Space {
     pub fn name(&self) -> &str {
         &self.name
     }
+
+    pub fn is_legacy(&self) -> bool {
+        self.group.is_none()
+    }
+
+    pub fn group_admin(&self) -> Option<AuthorId> {
+        self.group.as_ref().map(|group| group.admin())
+    }
+
+    pub async fn create_space_invite(&self) -> Result<SpaceInvite> {
+        SpaceInvite::from_space(self).await
+    }
+
+    pub(crate) async fn join_requests(&self) -> Result<Vec<JoinRequestView>> {
+        self.group()?.requests(&self.members, &self.blobs).await
+    }
+
+    pub(crate) async fn must_hand_over(&self) -> bool {
+        match &self.group {
+            Some(group) => group.must_hand_over().await,
+            None => false,
+        }
+    }
+
+    pub(crate) async fn make_admin(&self, device: AuthorId, wait: bool) -> Result<()> {
+        self.group()?.make_admin(&self.info, device, wait).await
+    }
+
+    pub(crate) async fn admit(&self, device: AuthorId, identity: EndpointId) -> Result<()> {
+        self.group()?.admit(&self.members, &self.blobs, device, identity).await
+    }
+
+    pub(crate) async fn remove_device(&self, device: AuthorId) -> Result<()> {
+        self.group()?.remove(device).await
+    }
+
+    pub(crate) async fn remove_member(&self, identity: EndpointId) -> Result<usize> {
+        self.group()?.remove_identity(identity).await
+    }
+
+    pub(crate) async fn approve_relay(&self, endpoint: EndpointId, name: String) -> Result<()> {
+        self.group()?.approve_relay(endpoint, name).await
+    }
+
+    pub(crate) async fn remove_relay(&self, endpoint: EndpointId) -> Result<()> {
+        self.group()?.remove_relay(endpoint).await
+    }
+
+    fn group(&self) -> Result<&GroupSpace> {
+        self.group.as_deref().context("this space has no group (legacy space or relay)")
+    }
 }
 
 fn now_secs() -> u64 {
@@ -1030,5 +1479,8 @@ fn own_key_author(entry: &Entry, prefix: &str) -> Option<String> {
 fn decode_member(entry: &Entry, prefix: &str, bytes: &[u8]) -> Option<Member> {
     let author = own_key_author(entry, prefix)?;
     let member: Member = postcard::from_bytes(bytes).ok()?;
+    if prefix == RELAY_PREFIX && !member.is_relay {
+        return None;
+    }
     (member.author_id == author).then_some(member)
 }

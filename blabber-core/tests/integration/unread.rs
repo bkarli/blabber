@@ -7,7 +7,7 @@ use blabber_core::AppEvent;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-mod common;
+use crate::common;
 use common::{make_node, wait_until_async};
 
 async fn unread_flips(rx: &mut broadcast::Receiver<AppEvent>, room: Uuid, within: Duration) -> Vec<bool> {

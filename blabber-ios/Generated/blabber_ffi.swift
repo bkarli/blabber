@@ -539,13 +539,17 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 public protocol BlabberClientProtocol: AnyObject, Sendable {
     
+    func admit(spaceId: String, device: String, identity: String) throws 
+    
+    func approveRelay(spaceId: String, endpoint: String, name: String) throws 
+    
     func createCallRoom(spaceId: String, name: String) throws  -> RoomInfoFfi
     
     func createIdentity(displayName: String, password: String) throws  -> String
     
     func createRoom(spaceId: String, name: String) throws  -> RoomInfoFfi
     
-    func createServer(name: String) throws  -> SpaceInfoFfi
+    func createServer(name: String, encrypted: Bool) throws  -> SpaceInfoFfi
     
     func deleteIdentity(displayName: String) throws 
     
@@ -559,6 +563,8 @@ public protocol BlabberClientProtocol: AnyObject, Sendable {
     func getRelayInvite(spaceId: String) throws  -> String
     
     func joinCallRoom(spaceId: String, roomId: String) throws  -> CallStateFfi
+    
+    func joinRequests(spaceId: String) throws  -> [JoinRequestFfi]
     
     func joinSpace(ticket: String) throws  -> SpaceInfoFfi
     
@@ -577,6 +583,8 @@ public protocol BlabberClientProtocol: AnyObject, Sendable {
      */
     func logout() throws 
     
+    func makeAdmin(spaceId: String, device: String, wait: Bool) throws 
+    
     func myEndpointId() throws  -> String
     
     /**
@@ -593,6 +601,16 @@ public protocol BlabberClientProtocol: AnyObject, Sendable {
      * quiet, at most `max_seconds`, and returns the ids of the unread rooms.
      */
     func refreshUnread(maxSeconds: UInt32) throws  -> [String]
+    
+    func rejoinBrokenSpace(spaceId: String) throws  -> SpaceInfoFfi
+    
+    func removeBrokenSpace(spaceId: String) throws 
+    
+    func removeDevice(spaceId: String, device: String) throws 
+    
+    func removeMember(spaceId: String, identity: String) throws  -> UInt32
+    
+    func removeRelay(spaceId: String, endpoint: String) throws 
     
     /**
      * Native voice playback (iOS). Returns `count` mixed peer samples — mono
@@ -705,6 +723,24 @@ public convenience init(dataDir: String)throws  {
     
 
     
+open func admit(spaceId: String, device: String, identity: String)throws   {try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_admit(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),
+        FfiConverterString.lower(device),
+        FfiConverterString.lower(identity),$0
+    )
+}
+}
+    
+open func approveRelay(spaceId: String, endpoint: String, name: String)throws   {try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_approve_relay(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),
+        FfiConverterString.lower(endpoint),
+        FfiConverterString.lower(name),$0
+    )
+}
+}
+    
 open func createCallRoom(spaceId: String, name: String)throws  -> RoomInfoFfi  {
     return try  FfiConverterTypeRoomInfoFfi_lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
     uniffi_blabber_ffi_fn_method_blabberclient_create_call_room(self.uniffiClonePointer(),
@@ -732,10 +768,11 @@ open func createRoom(spaceId: String, name: String)throws  -> RoomInfoFfi  {
 })
 }
     
-open func createServer(name: String)throws  -> SpaceInfoFfi  {
+open func createServer(name: String, encrypted: Bool)throws  -> SpaceInfoFfi  {
     return try  FfiConverterTypeSpaceInfoFfi_lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
     uniffi_blabber_ffi_fn_method_blabberclient_create_server(self.uniffiClonePointer(),
-        FfiConverterString.lower(name),$0
+        FfiConverterString.lower(name),
+        FfiConverterBool.lower(encrypted),$0
     )
 })
 }
@@ -781,6 +818,14 @@ open func joinCallRoom(spaceId: String, roomId: String)throws  -> CallStateFfi  
     uniffi_blabber_ffi_fn_method_blabberclient_join_call_room(self.uniffiClonePointer(),
         FfiConverterString.lower(spaceId),
         FfiConverterString.lower(roomId),$0
+    )
+})
+}
+    
+open func joinRequests(spaceId: String)throws  -> [JoinRequestFfi]  {
+    return try  FfiConverterSequenceTypeJoinRequestFfi.lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_join_requests(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),$0
     )
 })
 }
@@ -840,6 +885,15 @@ open func logout()throws   {try rustCallWithError(FfiConverterTypeBlabberError_l
 }
 }
     
+open func makeAdmin(spaceId: String, device: String, wait: Bool)throws   {try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_make_admin(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),
+        FfiConverterString.lower(device),
+        FfiConverterBool.lower(wait),$0
+    )
+}
+}
+    
 open func myEndpointId()throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
     uniffi_blabber_ffi_fn_method_blabberclient_my_endpoint_id(self.uniffiClonePointer(),$0
@@ -871,6 +925,46 @@ open func refreshUnread(maxSeconds: UInt32)throws  -> [String]  {
         FfiConverterUInt32.lower(maxSeconds),$0
     )
 })
+}
+    
+open func rejoinBrokenSpace(spaceId: String)throws  -> SpaceInfoFfi  {
+    return try  FfiConverterTypeSpaceInfoFfi_lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_rejoin_broken_space(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),$0
+    )
+})
+}
+    
+open func removeBrokenSpace(spaceId: String)throws   {try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_remove_broken_space(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),$0
+    )
+}
+}
+    
+open func removeDevice(spaceId: String, device: String)throws   {try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_remove_device(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),
+        FfiConverterString.lower(device),$0
+    )
+}
+}
+    
+open func removeMember(spaceId: String, identity: String)throws  -> UInt32  {
+    return try  FfiConverterUInt32.lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_remove_member(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),
+        FfiConverterString.lower(identity),$0
+    )
+})
+}
+    
+open func removeRelay(spaceId: String, endpoint: String)throws   {try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_remove_relay(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),
+        FfiConverterString.lower(endpoint),$0
+    )
+}
 }
     
     /**
@@ -1225,6 +1319,92 @@ public func FfiConverterTypeEventListener_lower(_ value: EventListener) -> Unsaf
 
 
 
+public struct BrokenSpaceFfi {
+    public var id: String
+    public var name: String
+    public var error: String
+    public var admin: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, error: String, admin: Bool) {
+        self.id = id
+        self.name = name
+        self.error = error
+        self.admin = admin
+    }
+}
+
+#if compiler(>=6)
+extension BrokenSpaceFfi: Sendable {}
+#endif
+
+
+extension BrokenSpaceFfi: Equatable, Hashable {
+    public static func ==(lhs: BrokenSpaceFfi, rhs: BrokenSpaceFfi) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.name != rhs.name {
+            return false
+        }
+        if lhs.error != rhs.error {
+            return false
+        }
+        if lhs.admin != rhs.admin {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(name)
+        hasher.combine(error)
+        hasher.combine(admin)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBrokenSpaceFfi: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BrokenSpaceFfi {
+        return
+            try BrokenSpaceFfi(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                error: FfiConverterString.read(from: &buf), 
+                admin: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BrokenSpaceFfi, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.error, into: &buf)
+        FfiConverterBool.write(value.admin, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBrokenSpaceFfi_lift(_ buf: RustBuffer) throws -> BrokenSpaceFfi {
+    return try FfiConverterTypeBrokenSpaceFfi.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBrokenSpaceFfi_lower(_ value: BrokenSpaceFfi) -> RustBuffer {
+    return FfiConverterTypeBrokenSpaceFfi.lower(value)
+}
+
+
 public struct CallStateFfi {
     public var spaceId: String
     public var roomId: String
@@ -1300,6 +1480,92 @@ public func FfiConverterTypeCallStateFfi_lift(_ buf: RustBuffer) throws -> CallS
 #endif
 public func FfiConverterTypeCallStateFfi_lower(_ value: CallStateFfi) -> RustBuffer {
     return FfiConverterTypeCallStateFfi.lower(value)
+}
+
+
+public struct JoinRequestFfi {
+    public var device: String
+    public var displayName: String
+    public var endpointId: String
+    public var knownIdentity: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(device: String, displayName: String, endpointId: String, knownIdentity: Bool) {
+        self.device = device
+        self.displayName = displayName
+        self.endpointId = endpointId
+        self.knownIdentity = knownIdentity
+    }
+}
+
+#if compiler(>=6)
+extension JoinRequestFfi: Sendable {}
+#endif
+
+
+extension JoinRequestFfi: Equatable, Hashable {
+    public static func ==(lhs: JoinRequestFfi, rhs: JoinRequestFfi) -> Bool {
+        if lhs.device != rhs.device {
+            return false
+        }
+        if lhs.displayName != rhs.displayName {
+            return false
+        }
+        if lhs.endpointId != rhs.endpointId {
+            return false
+        }
+        if lhs.knownIdentity != rhs.knownIdentity {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(device)
+        hasher.combine(displayName)
+        hasher.combine(endpointId)
+        hasher.combine(knownIdentity)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeJoinRequestFfi: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> JoinRequestFfi {
+        return
+            try JoinRequestFfi(
+                device: FfiConverterString.read(from: &buf), 
+                displayName: FfiConverterString.read(from: &buf), 
+                endpointId: FfiConverterString.read(from: &buf), 
+                knownIdentity: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: JoinRequestFfi, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.device, into: &buf)
+        FfiConverterString.write(value.displayName, into: &buf)
+        FfiConverterString.write(value.endpointId, into: &buf)
+        FfiConverterBool.write(value.knownIdentity, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeJoinRequestFfi_lift(_ buf: RustBuffer) throws -> JoinRequestFfi {
+    return try FfiConverterTypeJoinRequestFfi.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeJoinRequestFfi_lower(_ value: JoinRequestFfi) -> RustBuffer {
+    return FfiConverterTypeJoinRequestFfi.lower(value)
 }
 
 
@@ -1585,17 +1851,19 @@ public struct SnapshotFfi {
      */
     public var unread: [String]
     public var online: Bool
+    public var broken: [BrokenSpaceFfi]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(spaces: [SpaceSnapshotFfi], call: CallStateFfi?, 
         /**
          * room ids (strings) with unread messages.
-         */unread: [String], online: Bool) {
+         */unread: [String], online: Bool, broken: [BrokenSpaceFfi]) {
         self.spaces = spaces
         self.call = call
         self.unread = unread
         self.online = online
+        self.broken = broken
     }
 }
 
@@ -1618,6 +1886,9 @@ extension SnapshotFfi: Equatable, Hashable {
         if lhs.online != rhs.online {
             return false
         }
+        if lhs.broken != rhs.broken {
+            return false
+        }
         return true
     }
 
@@ -1626,6 +1897,7 @@ extension SnapshotFfi: Equatable, Hashable {
         hasher.combine(call)
         hasher.combine(unread)
         hasher.combine(online)
+        hasher.combine(broken)
     }
 }
 
@@ -1641,7 +1913,8 @@ public struct FfiConverterTypeSnapshotFfi: FfiConverterRustBuffer {
                 spaces: FfiConverterSequenceTypeSpaceSnapshotFfi.read(from: &buf), 
                 call: FfiConverterOptionTypeCallStateFfi.read(from: &buf), 
                 unread: FfiConverterSequenceString.read(from: &buf), 
-                online: FfiConverterBool.read(from: &buf)
+                online: FfiConverterBool.read(from: &buf), 
+                broken: FfiConverterSequenceTypeBrokenSpaceFfi.read(from: &buf)
         )
     }
 
@@ -1650,6 +1923,7 @@ public struct FfiConverterTypeSnapshotFfi: FfiConverterRustBuffer {
         FfiConverterOptionTypeCallStateFfi.write(value.call, into: &buf)
         FfiConverterSequenceString.write(value.unread, into: &buf)
         FfiConverterBool.write(value.online, into: &buf)
+        FfiConverterSequenceTypeBrokenSpaceFfi.write(value.broken, into: &buf)
     }
 }
 
@@ -1672,12 +1946,16 @@ public func FfiConverterTypeSnapshotFfi_lower(_ value: SnapshotFfi) -> RustBuffe
 public struct SpaceInfoFfi {
     public var id: String
     public var name: String
+    public var admin: String?
+    public var device: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, name: String) {
+    public init(id: String, name: String, admin: String?, device: String?) {
         self.id = id
         self.name = name
+        self.admin = admin
+        self.device = device
     }
 }
 
@@ -1694,12 +1972,20 @@ extension SpaceInfoFfi: Equatable, Hashable {
         if lhs.name != rhs.name {
             return false
         }
+        if lhs.admin != rhs.admin {
+            return false
+        }
+        if lhs.device != rhs.device {
+            return false
+        }
         return true
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(id)
         hasher.combine(name)
+        hasher.combine(admin)
+        hasher.combine(device)
     }
 }
 
@@ -1713,13 +1999,17 @@ public struct FfiConverterTypeSpaceInfoFfi: FfiConverterRustBuffer {
         return
             try SpaceInfoFfi(
                 id: FfiConverterString.read(from: &buf), 
-                name: FfiConverterString.read(from: &buf)
+                name: FfiConverterString.read(from: &buf), 
+                admin: FfiConverterOptionString.read(from: &buf), 
+                device: FfiConverterOptionString.read(from: &buf)
         )
     }
 
     public static func write(_ value: SpaceInfoFfi, into buf: inout [UInt8]) {
         FfiConverterString.write(value.id, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
+        FfiConverterOptionString.write(value.admin, into: &buf)
+        FfiConverterOptionString.write(value.device, into: &buf)
     }
 }
 
@@ -1749,19 +2039,23 @@ public struct SpaceSnapshotFfi {
      * room_id (string) -> endpoint ids currently in that call room.
      */
     public var participants: [String: [String]]
+    public var admin: String?
+    public var device: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(id: String, name: String, rooms: [RoomInfoFfi], callRooms: [RoomInfoFfi], members: [MemberViewFfi], 
         /**
          * room_id (string) -> endpoint ids currently in that call room.
-         */participants: [String: [String]]) {
+         */participants: [String: [String]], admin: String?, device: String?) {
         self.id = id
         self.name = name
         self.rooms = rooms
         self.callRooms = callRooms
         self.members = members
         self.participants = participants
+        self.admin = admin
+        self.device = device
     }
 }
 
@@ -1790,6 +2084,12 @@ extension SpaceSnapshotFfi: Equatable, Hashable {
         if lhs.participants != rhs.participants {
             return false
         }
+        if lhs.admin != rhs.admin {
+            return false
+        }
+        if lhs.device != rhs.device {
+            return false
+        }
         return true
     }
 
@@ -1800,6 +2100,8 @@ extension SpaceSnapshotFfi: Equatable, Hashable {
         hasher.combine(callRooms)
         hasher.combine(members)
         hasher.combine(participants)
+        hasher.combine(admin)
+        hasher.combine(device)
     }
 }
 
@@ -1817,7 +2119,9 @@ public struct FfiConverterTypeSpaceSnapshotFfi: FfiConverterRustBuffer {
                 rooms: FfiConverterSequenceTypeRoomInfoFfi.read(from: &buf), 
                 callRooms: FfiConverterSequenceTypeRoomInfoFfi.read(from: &buf), 
                 members: FfiConverterSequenceTypeMemberViewFfi.read(from: &buf), 
-                participants: FfiConverterDictionaryStringSequenceString.read(from: &buf)
+                participants: FfiConverterDictionaryStringSequenceString.read(from: &buf), 
+                admin: FfiConverterOptionString.read(from: &buf), 
+                device: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -1828,6 +2132,8 @@ public struct FfiConverterTypeSpaceSnapshotFfi: FfiConverterRustBuffer {
         FfiConverterSequenceTypeRoomInfoFfi.write(value.callRooms, into: &buf)
         FfiConverterSequenceTypeMemberViewFfi.write(value.members, into: &buf)
         FfiConverterDictionaryStringSequenceString.write(value.participants, into: &buf)
+        FfiConverterOptionString.write(value.admin, into: &buf)
+        FfiConverterOptionString.write(value.device, into: &buf)
     }
 }
 
@@ -1869,7 +2175,9 @@ public enum AppEventFfi {
     )
     case callParticipantLeft(spaceId: String, roomId: String, endpointId: String
     )
-    case spaceAdded(spaceId: String, spaceName: String
+    case spaceAdded(spaceId: String, spaceName: String, admin: String?, device: String?
+    )
+    case joinRequestsChanged(spaceId: String
     )
     case spaceRemoved(spaceId: String
     )
@@ -1925,16 +2233,19 @@ public struct FfiConverterTypeAppEventFfi: FfiConverterRustBuffer {
         case 9: return .callParticipantLeft(spaceId: try FfiConverterString.read(from: &buf), roomId: try FfiConverterString.read(from: &buf), endpointId: try FfiConverterString.read(from: &buf)
         )
         
-        case 10: return .spaceAdded(spaceId: try FfiConverterString.read(from: &buf), spaceName: try FfiConverterString.read(from: &buf)
+        case 10: return .spaceAdded(spaceId: try FfiConverterString.read(from: &buf), spaceName: try FfiConverterString.read(from: &buf), admin: try FfiConverterOptionString.read(from: &buf), device: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 11: return .spaceRemoved(spaceId: try FfiConverterString.read(from: &buf)
+        case 11: return .joinRequestsChanged(spaceId: try FfiConverterString.read(from: &buf)
         )
         
-        case 12: return .callStateChanged(call: try FfiConverterOptionTypeCallStateFfi.read(from: &buf)
+        case 12: return .spaceRemoved(spaceId: try FfiConverterString.read(from: &buf)
         )
         
-        case 13: return .soundEffect(name: try FfiConverterString.read(from: &buf)
+        case 13: return .callStateChanged(call: try FfiConverterOptionTypeCallStateFfi.read(from: &buf)
+        )
+        
+        case 14: return .soundEffect(name: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -2004,24 +2315,31 @@ public struct FfiConverterTypeAppEventFfi: FfiConverterRustBuffer {
             FfiConverterString.write(endpointId, into: &buf)
             
         
-        case let .spaceAdded(spaceId,spaceName):
+        case let .spaceAdded(spaceId,spaceName,admin,device):
             writeInt(&buf, Int32(10))
             FfiConverterString.write(spaceId, into: &buf)
             FfiConverterString.write(spaceName, into: &buf)
+            FfiConverterOptionString.write(admin, into: &buf)
+            FfiConverterOptionString.write(device, into: &buf)
             
         
-        case let .spaceRemoved(spaceId):
+        case let .joinRequestsChanged(spaceId):
             writeInt(&buf, Int32(11))
             FfiConverterString.write(spaceId, into: &buf)
             
         
-        case let .callStateChanged(call):
+        case let .spaceRemoved(spaceId):
             writeInt(&buf, Int32(12))
+            FfiConverterString.write(spaceId, into: &buf)
+            
+        
+        case let .callStateChanged(call):
+            writeInt(&buf, Int32(13))
             FfiConverterOptionTypeCallStateFfi.write(call, into: &buf)
             
         
         case let .soundEffect(name):
-            writeInt(&buf, Int32(13))
+            writeInt(&buf, Int32(14))
             FfiConverterString.write(name, into: &buf)
             
         }
@@ -2426,6 +2744,56 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeBrokenSpaceFfi: FfiConverterRustBuffer {
+    typealias SwiftType = [BrokenSpaceFfi]
+
+    public static func write(_ value: [BrokenSpaceFfi], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeBrokenSpaceFfi.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [BrokenSpaceFfi] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [BrokenSpaceFfi]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeBrokenSpaceFfi.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeJoinRequestFfi: FfiConverterRustBuffer {
+    typealias SwiftType = [JoinRequestFfi]
+
+    public static func write(_ value: [JoinRequestFfi], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeJoinRequestFfi.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [JoinRequestFfi] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [JoinRequestFfi]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeJoinRequestFfi.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeMemberViewFfi: FfiConverterRustBuffer {
     typealias SwiftType = [MemberViewFfi]
 
@@ -2564,6 +2932,12 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_admit() != 31636) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_approve_relay() != 11031) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_create_call_room() != 7329) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2573,7 +2947,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_blabber_ffi_checksum_method_blabberclient_create_room() != 53538) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_blabber_ffi_checksum_method_blabberclient_create_server() != 61093) {
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_create_server() != 14035) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_delete_identity() != 50780) {
@@ -2589,6 +2963,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_join_call_room() != 49311) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_join_requests() != 26463) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_join_space() != 42348) {
@@ -2612,6 +2989,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_blabber_ffi_checksum_method_blabberclient_logout() != 15842) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_make_admin() != 62441) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_my_endpoint_id() != 59744) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2619,6 +2999,21 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_refresh_unread() != 39358) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_rejoin_broken_space() != 45499) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_remove_broken_space() != 10772) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_remove_device() != 1201) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_remove_member() != 30530) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_remove_relay() != 49976) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_render_voice_frames() != 28266) {

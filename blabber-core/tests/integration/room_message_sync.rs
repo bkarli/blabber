@@ -4,7 +4,7 @@
 
 use anyhow::Result;
 
-mod common;
+use crate::common;
 use common::{make_node, wait_until_async};
 
 /// A room that exists before B joins is discovered by the initial pass of

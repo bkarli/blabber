@@ -12,6 +12,7 @@ const META_DIR: &str = "meta";
 const INVITE_FILE: &str = "invite.txt";
 const READ_STATE_FILE: &str = "read.bin";
 const SOUND_EFFECTS_FILE: &str = "sound_effects.bin";
+const ROOMS_DIR: &str = "rooms";
 
 /// invite read from disk, still encrypted.
 #[derive(Debug)]
@@ -61,6 +62,10 @@ impl NodeStorage {
 
     pub fn space_dir(&self, space_id: Uuid) -> PathBuf {
         self.spaces_dir.join(space_id.to_string())
+    }
+
+    pub(crate) fn rooms_dir(&self, space_id: Uuid) -> PathBuf {
+        self.space_dir(space_id).join(ROOMS_DIR)
     }
 
     pub fn read_state_path(&self) -> PathBuf {

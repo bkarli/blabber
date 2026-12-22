@@ -2,7 +2,7 @@ use anyhow::Result;
 use blabber_core::AppEvent;
 use tokio::sync::broadcast;
 
-mod common;
+use crate::common;
 use common::{make_node, message_text, wait_until_async};
 
 #[tokio::test]

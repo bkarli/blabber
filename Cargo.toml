@@ -33,3 +33,6 @@ base64 = "0.22"
 mime_guess = "2"
 toml = "0.8"
 
+
+[profile.test]
+debug = "line-tables-only"
