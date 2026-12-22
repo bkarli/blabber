@@ -19,6 +19,7 @@ struct ChatView: View {
     @State private var showFileImporter = false
     @State private var showMembers = false
     @State private var memberAction: MemberViewFfi?
+    @State private var promoting: MemberViewFfi?
     @State private var lightbox: UIImage?
     /// Bumped to make the message list jump to the newest message.
     @State private var scrollToBottom = 0
@@ -48,7 +49,7 @@ struct ChatView: View {
                 SectionTitle(text: "\(count) Members" + (relays > 0 ? " · \(relays) Root Node\(relays > 1 ? "s" : "")" : ""),
                              color: Theme.title)
             } content: {
-                MemberList(spaceId: spaceId, act: { memberAction = $0 })
+                MemberList(spaceId: spaceId, act: { memberAction = $0 }, promote: { promoting = $0 })
             }
 
             if let lightbox {
@@ -76,9 +77,15 @@ struct ChatView: View {
             }
         }
         .onDisappear { Task { await service.setActiveRoom(spaceId: nil, roomId: nil) } }
-        .pxDialog(isPresented: memberActionBinding, title: memberAction.map { $0.isRelay ? "Remove root node \"\($0.displayName)\"?" : "\"\($0.displayName)\"" } ?? "") {
+        .pxDialog(isPresented: memberActionBinding, title: memberAction.map { $0.isRelay ? "Remove root node \"\($0.displayName)\"?" : "Remove \"\($0.displayName)\"?" } ?? "") {
             if let member = memberAction {
                 MemberActionForm(spaceId: spaceId, member: member) { memberAction = nil }
+                    .id(member.authorId)
+            }
+        }
+        .pxDialog(isPresented: promotingBinding, title: promoting.map { "Make \"\($0.displayName)\" admin?" } ?? "") {
+            if let member = promoting {
+                PromoteForm(spaceId: spaceId, member: member) { promoting = nil }
                     .id(member.authorId)
             }
         }
@@ -91,6 +98,10 @@ struct ChatView: View {
 
     private var memberActionBinding: Binding<Bool> {
         Binding(get: { memberAction != nil }, set: { if !$0 { memberAction = nil } })
+    }
+
+    private var promotingBinding: Binding<Bool> {
+        Binding(get: { promoting != nil }, set: { if !$0 { promoting = nil } })
     }
 
     private var header: some View {
@@ -344,6 +355,7 @@ private struct MemberList: View {
     @EnvironmentObject var service: BlabberService
     let spaceId: String
     let act: (MemberViewFfi) -> Void
+    let promote: (MemberViewFfi) -> Void
 
     private var members: [MemberViewFfi] {
         service.members(spaceId).sorted {
@@ -375,6 +387,10 @@ private struct MemberList: View {
                             .lineLimit(1)
                         Spacer(minLength: 0)
                         if service.isAdmin(spaceId) && !service.isSpaceAdmin(spaceId, authorId: m.authorId) {
+                            if !m.isRelay {
+                                PxIconButton(icon: "crown", color: Theme.mutedFg, scale: 2.0 / 3.0) { promote(m) }
+                                    .frame(width: 36, height: 36)
+                            }
                             PxIconButton(icon: "trash-2", color: Theme.mutedFg, scale: 2.0 / 3.0) { act(m) }
                                 .frame(width: 36, height: 36)
                         }
@@ -389,6 +405,42 @@ private struct MemberList: View {
             .padding(.leading, 16)
             .padding(.trailing, 12)
             .padding(.top, 18)
+        }
+    }
+}
+
+/// Hands the admin role to a member (`MemberList.vue`'s "Make admin" dialog).
+private struct PromoteForm: View {
+    @EnvironmentObject var service: BlabberService
+    let spaceId: String
+    let member: MemberViewFfi
+    let close: () -> Void
+
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Give that device the admin role for good.")
+                .font(Theme.font(14))
+                .foregroundStyle(Theme.mutedFg)
+            if let error {
+                Text(error).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+            }
+            PxButton(busy ? "Handing over..." : "Make admin", isEnabled: !busy) {
+                busy = true
+                error = nil
+                Task {
+                    do {
+                        try await service.makeAdmin(spaceId: spaceId, device: member.authorId, wait: false)
+                        close()
+                    } catch {
+                        self.error = error.blabberMessage
+                    }
+                    busy = false
+                }
+            }
+            PxButton("Cancel", isEnabled: !busy, action: close)
         }
     }
 }
@@ -408,7 +460,7 @@ private struct MemberActionForm: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(member.isRelay
                  ? "Members no longer list it or fetch from it first, and it can't be approved again. It keeps what it already synced."
-                 : "\"Make admin\" hands the admin role to this device; you stay a member. A removed device reads nothing sent after its removal and can't be admitted again. \"All their devices\" removes every device this person was admitted with.")
+                 : "A removed device reads nothing sent after its removal and gets no new rooms. To come back it has to ask to join again. \"All their devices\" removes every device this person was admitted with.")
                 .font(Theme.font(14))
                 .foregroundStyle(Theme.mutedFg)
             if let error {
@@ -417,19 +469,6 @@ private struct MemberActionForm: View {
             if member.isRelay {
                 destructive("Remove root node") { try await service.removeRelay(spaceId: spaceId, endpoint: member.endpointId) }
             } else {
-                PxButton(busy ? "Working..." : "Make admin", isEnabled: !busy) {
-                    busy = true
-                    error = nil
-                    Task {
-                        do {
-                            try await service.makeAdmin(spaceId: spaceId, device: member.authorId, wait: false)
-                            close()
-                        } catch {
-                            self.error = error.blabberMessage
-                        }
-                        busy = false
-                    }
-                }
                 destructive("This device") { try await service.removeDevice(spaceId: spaceId, device: member.authorId) }
                 destructive("All their devices") { try await service.removeMember(spaceId: spaceId, identity: member.endpointId) }
             }
