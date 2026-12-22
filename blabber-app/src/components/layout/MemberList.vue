@@ -145,9 +145,9 @@ function statusTitle(member: Member) {
           </div>
           <span class="truncate text-sm">
             {{ member.display_name }}
-            <span v-if="member.is_me" class="text-muted-foreground"> you </span>
-            <span v-else-if="member.is_relay" class="text-muted-foreground"> root node </span>
-            <span v-if="store.isSpaceAdmin(spaceId, member.author_id)" class="text-muted-foreground"> admin </span>
+            <span v-if="member.is_me" class="text-title-you"> you </span>
+            <span v-else-if="member.is_relay" class="text-primary"> root node </span>
+            <span v-if="store.isSpaceAdmin(spaceId, member.author_id)" class="text-title-space"> admin </span>
           </span>
           <PxButton
             v-if="canPromote(member)"

@@ -381,8 +381,8 @@ private struct MemberList: View {
                                 .offset(x: 4, y: 4)
                         }
                         (Text(m.displayName).foregroundColor(Theme.foreground)
-                         + Text(m.isMe ? " (you)" : m.isRelay ? " (root node)" : "").foregroundColor(Theme.mutedFg)
-                         + Text(service.isSpaceAdmin(spaceId, authorId: m.authorId) ? " (admin)" : "").foregroundColor(Theme.mutedFg))
+                         + Text(m.isMe ? " (you)" : m.isRelay ? " (root node)" : "").foregroundColor(m.isMe ? Theme.titleYou : Theme.primary)
+                         + Text(service.isSpaceAdmin(spaceId, authorId: m.authorId) ? " (admin)" : "").foregroundColor(Theme.titleSpace))
                             .font(Theme.font(17))
                             .lineLimit(1)
                         Spacer(minLength: 0)

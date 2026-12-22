@@ -108,13 +108,13 @@ async function handleJoin() {
         <TabsContent value="join" class="space-y-4 pt-4">
           <div class="space-y-2">
             <Label for="invite-ticket">Invite code</Label>
-          <PxTextField
-            multiline
-            id="invite-ticket"
-            v-model="inviteTicket"
-            placeholder="Paste an invite code..."
-            class="h-24 whitespace-pre-wrap break-all font-mono text-xs"
-          />
+            <PxTextField
+              multiline
+              id="invite-ticket"
+              v-model="inviteTicket"
+              placeholder="Paste an invite code..."
+              class="h-24 whitespace-pre-wrap break-all"
+            />
           </div>
           <p v-if="joinError" class="text-sm text-destructive">{{ joinError }}</p>
           <PxButton class="w-full" :disabled="joining" @click="handleJoin">
