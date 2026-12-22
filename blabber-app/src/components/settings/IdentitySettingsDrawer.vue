@@ -36,6 +36,7 @@ const auth = useAuthStore();
 
 const endpointId = ref<string | null>(null);
 const loadingEndpointId = ref(false);
+const endpointExpanded = ref(false);
 
 const DEFAULT_DEVICE_VALUE = '__default__';
 
@@ -260,11 +261,18 @@ async function handleLogout(){
             <span class="text-muted-foreground">Display name</span>
             <span class="font-medium">{{ auth.displayName }}</span>
           </div>
-          <div class="flex justify-between text-sm">
-            <span class="text-muted-foreground">Endpoint ID</span>
-            <span class="max-w-55 truncate font-mono text-xs">
+          <div class="flex justify-between gap-3 text-sm">
+            <span class="shrink-0 text-muted-foreground">Endpoint ID</span>
+            <button
+              type="button"
+              class="min-w-0 cursor-pointer text-right font-mono text-xs"
+              :class="endpointExpanded ? 'break-all' : 'max-w-55 truncate'"
+              :title="endpointExpanded ? 'Click to collapse' : 'Click to show everything'"
+              :disabled="!endpointId"
+              @click="endpointExpanded = !endpointExpanded"
+            >
               {{ loadingEndpointId ? 'Loading...' : (endpointId ?? 'Unavailable') }}
-            </span>
+            </button>
           </div>
         </div>
 

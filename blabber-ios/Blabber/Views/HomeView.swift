@@ -80,7 +80,7 @@ struct HomeView: View {
                 JoinRequestsForm(spaceId: space.id)
             }
         }
-        .pxDialog(isPresented: $showAddRelay, title: "Add relay") {
+        .pxDialog(isPresented: $showAddRelay, title: "Add root node") {
             if let space = currentSpace {
                 AddRelayForm(spaceId: space.id)
             }
@@ -439,7 +439,7 @@ private struct AddSpaceForm: View {
                     PxTextField(placeholder: "My Space", text: $name, submitLabel: .go, onSubmit: submit)
                     Button { encrypted.toggle() } label: {
                         HStack {
-                            PxLabel("End-to-end encrypted")
+                            PxLabel("Encrypted space")
                             Spacer()
                             PxIcon(encrypted ? "check" : "square", scale: 2.0 / 3.0)
                                 .frame(width: 26, height: 26)
@@ -449,13 +449,14 @@ private struct AddSpaceForm: View {
                     .buttonStyle(.plain)
                     .padding(.top, 4)
                     Text(encrypted
-                         ? "You admit every device yourself; removed devices read nothing new and newcomers no history."
-                         : "Anyone with an invite joins at once and reads the whole history.")
+                         ? "Every endpoint needs to be admitted into the space, kick members and make them admin"
+                         : "Anyone with the invite can read the chat forever")
                         .font(Theme.font(13))
                         .foregroundStyle(Theme.mutedFg)
                 } else {
                     PxLabel("Invite code")
                     PxTextField(placeholder: "Paste an invite code...", text: $ticket, multiline: true)
+                    .font(Theme.font(13))
                 }
             }
             if let error {
@@ -544,7 +545,7 @@ private struct LeaveSpaceForm: View {
                 .font(Theme.font(15))
                 .foregroundStyle(Theme.mutedFg)
             if !successors.isEmpty {
-                Text("You are the admin. Pick the member who takes over; their device has to be online to confirm.")
+                Text("Pick a member to take on the admin role after you, they need to be online to confirm.")
                     .font(Theme.font(14))
                     .foregroundStyle(Theme.mutedFg)
                 ForEach(successors, id: \.authorId) { member in
@@ -595,11 +596,11 @@ private struct PendingView: View {
                 PxIcon("lock", scale: 4.0 / 3.0, color: Theme.mutedFg)
                     .frame(width: 64, height: 64)
                     .pxFrame("avatar")
-                Text("Waiting for the admin to admit this device.")
+                Text("Waiting for approval.")
                     .font(Theme.font(16))
                     .foregroundStyle(Theme.title)
                     .multilineTextAlignment(.center)
-                Text("This space is end-to-end encrypted. Its admin has to admit every device. Ask them to admit you and to check that the endpoint id they see matches this one:")
+                Text("Encrypted space. The admin has to admit you. Compare the endpoint ids for authentication.")
                     .font(Theme.font(14))
                     .foregroundStyle(Theme.mutedFg)
                     .multilineTextAlignment(.center)
@@ -610,7 +611,7 @@ private struct PendingView: View {
                         .multilineTextAlignment(.center)
                         .textSelection(.enabled)
                 }
-                Text("If you were removed from this space, you can leave it and ask for a new invite.")
+                Text("If you have been removed from the space, you need to leave it and ask for a new invitation.")
                     .font(Theme.font(14))
                     .foregroundStyle(Theme.mutedFg)
                     .multilineTextAlignment(.center)
@@ -634,7 +635,7 @@ private struct JoinRequestsForm: View {
     var body: some View {
         let requests = service.joinRequestsBySpace[spaceId] ?? []
         VStack(alignment: .leading, spacing: 12) {
-            Text("Every device asks to join on its own. Admit only devices you recognise: compare the endpoint id with the one the person sees in their settings.")
+            Text("Compare endpoint ids and if they match admit the user into the space.")
                 .font(Theme.font(14))
                 .foregroundStyle(Theme.mutedFg)
             ScrollView {
@@ -702,17 +703,17 @@ private struct AddRelayForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Run blabber-root, paste the endpoint id it prints and give it a name. Members then sync through it; it can't read anything.")
+            Text("Run blabber-root, paste the endpoint id it shows and give a name. Members then sync through it. it can not read anything.")
                 .font(Theme.font(14))
                 .foregroundStyle(Theme.mutedFg)
             VStack(alignment: .leading, spacing: 8) {
-                PxLabel("Relay endpoint id")
+                PxLabel("Root node endpoint id")
                 PxTextField(placeholder: "Endpoint id", text: $endpoint)
                 PxLabel("Name")
-                PxTextField(placeholder: "My relay", text: $name, submitLabel: .go, onSubmit: approve)
+                PxTextField(placeholder: "root", text: $name, submitLabel: .go, onSubmit: approve)
             }
             if approved || copied {
-                Text((approved ? "Approved. " : "") + (copied ? "The relay invite is on the clipboard: add it to the relay's config." : ""))
+                Text((approved ? "Approved. " : "") + (copied ? "The root node invite is on the clipboard: add it to the root node's config." : ""))
                     .font(Theme.font(14))
                     .foregroundStyle(Theme.mutedFg)
             }
@@ -720,7 +721,7 @@ private struct AddRelayForm: View {
                 Text(error).font(Theme.font(14)).foregroundStyle(Theme.destructive)
             }
             HStack(spacing: 8) {
-                PxButton("Copy relay invite", isEnabled: !busy) { Task { await copyInvite() } }
+                PxButton("Copy root node invite", isEnabled: !busy) { Task { await copyInvite() } }
                 if !approved {
                     PxButton(busy ? "Approving..." : "Approve and copy invite", isEnabled: !busy, action: approve)
                 }
@@ -772,7 +773,7 @@ private struct BrokenSpaceForm: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("The space could not be loaded on this device. If its encryption state is missing or older than what the space has seen from this device (for example after restoring a backup), using it again would weaken the encryption, so it stays closed. If the error below is a temporary problem such as a full disk, logging in again may be enough.")
+                Text("The space couldnt be opened correctly, check out the error below.")
                     .font(Theme.font(14))
                     .foregroundStyle(Theme.mutedFg)
                 Text(broken.error)
@@ -780,11 +781,11 @@ private struct BrokenSpaceForm: View {
                     .foregroundStyle(Theme.mutedFg)
                     .textSelection(.enabled)
                 if broken.admin {
-                    Text("This device is the space's admin. No other device can admit or remove members, so rejoining is not possible. Removing the space from this device leaves the space without an admin for good.")
+                    Text("This device is the space admin, the space will be left without one for good.")
                         .font(Theme.font(14))
                         .foregroundStyle(Theme.destructive)
                 } else {
-                    Text("Rejoin asks the admin to admit this device again as a new device; messages from before are not on this device afterwards. Remove deletes the space from this device.")
+                    Text("The space and its history will be removed from this device, you will need to be admitted again.")
                         .font(Theme.font(14))
                         .foregroundStyle(Theme.mutedFg)
                 }

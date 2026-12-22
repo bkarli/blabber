@@ -74,7 +74,7 @@ struct SettingsDrawer: View {
                         if let pushError {
                             Text(pushError).font(Theme.font(14)).foregroundStyle(Theme.destructive)
                         }
-                        Text("Spaces with a push-enabled relay tell this device when a message arrives. The relay can't read it: the notification only says which room has activity.")
+                        Text("Spaces with a push-enabled root node tell this device when a message arrives. The root node can't read it: the notification only says which room has activity.")
                             .font(Theme.font(13))
                             .foregroundStyle(Theme.mutedFg)
                     }

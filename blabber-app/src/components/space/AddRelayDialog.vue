@@ -31,7 +31,7 @@ async function approve() {
   if (busy.value || approved.value) return;
   error.value = null;
   if (!endpoint.value.trim() || !name.value.trim()) {
-    error.value = 'Enter the relay\'s endpoint id and a name.';
+    error.value = 'Enter the root node\'s endpoint id and a name.';
     return;
   }
   busy.value = true;
@@ -63,16 +63,16 @@ async function copyInvite() {
   <Dialog v-model:open="open">
     <DialogContent class="sm:max-w-md">
       <DialogHeader>
-        <DialogTitle>Add a relay</DialogTitle>
+        <DialogTitle>Add a root node</DialogTitle>
         <DialogDescription>
-          A relay keeps the space's encrypted data so members can sync while others are offline. It can't read
+          A root node keeps the space's encrypted data so members can sync while others are offline. It can't read
           anything. blabber-root prints its endpoint id when it starts.
         </DialogDescription>
       </DialogHeader>
       <div class="space-y-4 pt-2">
         <div class="space-y-2">
           <Label for="relay-endpoint">Endpoint id</Label>
-          <PxTextField id="relay-endpoint" v-model="endpoint" placeholder="endpoint id of the relay" />
+          <PxTextField id="relay-endpoint" v-model="endpoint" placeholder="endpoint id of the root node" />
         </div>
         <div class="space-y-2">
           <Label for="relay-name">Name</Label>
@@ -80,11 +80,11 @@ async function copyInvite() {
         </div>
         <p v-if="approved || copied" class="text-sm text-muted-foreground">
           <template v-if="approved">Approved.</template>
-          <template v-if="copied">The relay invite is on the clipboard: add it to the relay's config.</template>
+          <template v-if="copied">The root node invite is on the clipboard: add it to the root node's config.</template>
         </p>
         <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
         <div class="flex justify-end gap-2">
-          <PxButton frame="ghostbutton" :disabled="busy" @click="copyInvite">Copy relay invite</PxButton>
+          <PxButton frame="ghostbutton" :disabled="busy" @click="copyInvite">Copy root node invite</PxButton>
           <PxButton v-if="!approved" :disabled="busy" @click="approve">{{ busy ? 'Approving...' : 'Approve and copy invite' }}</PxButton>
         </div>
       </div>

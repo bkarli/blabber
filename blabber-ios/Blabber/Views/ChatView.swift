@@ -45,7 +45,7 @@ struct ChatView: View {
             PxDrawer(isPresented: $showMembers) {
                 let count = service.members(spaceId).filter { !$0.isRelay }.count
                 let relays = service.members(spaceId).filter { $0.isRelay }.count
-                SectionTitle(text: "\(count) Members" + (relays > 0 ? " · \(relays) Relay\(relays > 1 ? "s" : "")" : ""),
+                SectionTitle(text: "\(count) Members" + (relays > 0 ? " · \(relays) Root Node\(relays > 1 ? "s" : "")" : ""),
                              color: Theme.title)
             } content: {
                 MemberList(spaceId: spaceId, act: { memberAction = $0 })
@@ -76,7 +76,7 @@ struct ChatView: View {
             }
         }
         .onDisappear { Task { await service.setActiveRoom(spaceId: nil, roomId: nil) } }
-        .pxDialog(isPresented: memberActionBinding, title: memberAction.map { $0.isRelay ? "Remove relay \"\($0.displayName)\"?" : "\"\($0.displayName)\"" } ?? "") {
+        .pxDialog(isPresented: memberActionBinding, title: memberAction.map { $0.isRelay ? "Remove root node \"\($0.displayName)\"?" : "\"\($0.displayName)\"" } ?? "") {
             if let member = memberAction {
                 MemberActionForm(spaceId: spaceId, member: member) { memberAction = nil }
                     .id(member.authorId)
@@ -369,7 +369,7 @@ private struct MemberList: View {
                                 .offset(x: 4, y: 4)
                         }
                         (Text(m.displayName).foregroundColor(Theme.foreground)
-                         + Text(m.isMe ? " (you)" : m.isRelay ? " (relay)" : "").foregroundColor(Theme.mutedFg)
+                         + Text(m.isMe ? " (you)" : m.isRelay ? " (root node)" : "").foregroundColor(Theme.mutedFg)
                          + Text(service.isSpaceAdmin(spaceId, authorId: m.authorId) ? " (admin)" : "").foregroundColor(Theme.mutedFg))
                             .font(Theme.font(17))
                             .lineLimit(1)
@@ -415,7 +415,7 @@ private struct MemberActionForm: View {
                 Text(error).font(Theme.font(14)).foregroundStyle(Theme.destructive)
             }
             if member.isRelay {
-                destructive("Remove relay") { try await service.removeRelay(spaceId: spaceId, endpoint: member.endpointId) }
+                destructive("Remove root node") { try await service.removeRelay(spaceId: spaceId, endpoint: member.endpointId) }
             } else {
                 PxButton(busy ? "Working..." : "Make admin", isEnabled: !busy) {
                     busy = true

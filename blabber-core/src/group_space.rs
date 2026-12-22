@@ -660,11 +660,11 @@ impl GroupSpace {
         self.require_admin("approves relays")?;
         let name = name.trim().to_string();
         if name.is_empty() || name.len() > 255 {
-            bail!("a relay name must have 1 to 255 bytes");
+            bail!("a root node name must have 1 to 255 bytes");
         }
         let mut file = self.grants.lock().await;
         if file.grants.relays.iter().any(|relay| relay.endpoint == *endpoint.as_bytes()) {
-            bail!("that relay was approved before; a removed relay can't be approved again");
+            bail!("that root node was approved before; a removed root node can't be approved again");
         }
         if file.grants.devices.iter().any(|device| device.identity == *endpoint.as_bytes() || device.device == *endpoint.as_bytes()) {
             bail!("that endpoint belongs to a member or a former member");
@@ -689,7 +689,7 @@ impl GroupSpace {
             .relays
             .iter_mut()
             .find(|relay| relay.endpoint == *endpoint.as_bytes() && !relay.removed)
-            .context("no approved relay with that endpoint")?;
+            .context("no approved root node with that endpoint")?;
         relay.removed = true;
         self.save(&candidate).await?;
         *file = candidate;

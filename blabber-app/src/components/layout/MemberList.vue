@@ -97,8 +97,8 @@ function statusColor(member: Member) {
 function statusTitle(member: Member) {
   if (!member.online) return 'Offline';
   return member.connection === 'relayed'
-    ? 'Online - connected via relay (NAT traversal fallback)'
-    : 'Online - direct connection';
+    ? 'Online connected through relay'
+    : 'Online direct connection';
 }
 </script>
 
@@ -106,7 +106,7 @@ function statusTitle(member: Member) {
   <div v-bind="frameAttrs('segment')" :style="frameStyle('segment')" class="px-frame flex h-full w-60 shrink-0 flex-col">
     <div class="flex h-12 shrink-0 items-center px-line-b px-4">
       <span class="text-xs font-semibold tracking-wide uppercase text-title">
-        {{ humanCount }} Members<template v-if="relayCount"> · {{ relayCount }} Relay{{ relayCount > 1 ? 's' : '' }}</template>
+        {{ humanCount }} Members<template v-if="relayCount"> · {{ relayCount }} Root Node{{ relayCount > 1 ? 's' : '' }}</template>
       </span>
     </div>
 
@@ -134,7 +134,7 @@ function statusTitle(member: Member) {
             v-bind="frameAttrs('avatar')"
             :style="frameStyle('avatar')"
             class="px-frame relative flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground"
-            title="Blind relay - can seed this space's data but never decrypt it"
+            title="Root node - can seed this space's data but never decrypt it"
           >
             <PxIcon name="server" />
             <span
@@ -145,9 +145,9 @@ function statusTitle(member: Member) {
           </div>
           <span class="truncate text-sm">
             {{ member.display_name }}
-            <span v-if="member.is_me" class="text-muted-foreground">(you)</span>
-            <span v-else-if="member.is_relay" class="text-muted-foreground">(relay)</span>
-            <span v-if="store.isSpaceAdmin(spaceId, member.author_id)" class="text-muted-foreground">(admin)</span>
+            <span v-if="member.is_me" class="text-muted-foreground"> you </span>
+            <span v-else-if="member.is_relay" class="text-muted-foreground"> root node </span>
+            <span v-if="store.isSpaceAdmin(spaceId, member.author_id)" class="text-muted-foreground"> admin </span>
           </span>
           <PxButton
             v-if="canPromote(member)"
@@ -181,8 +181,7 @@ function statusTitle(member: Member) {
         <AlertDialogHeader>
           <AlertDialogTitle>Make {{ promoting?.display_name }} admin?</AlertDialogTitle>
           <AlertDialogDescription>
-            This device hands the admin role to that device: from then on only it admits and removes devices, creates
-            rooms and channels and approves relays. You stay in the space as a member and can't take the role back.
+            Make this device the admin, no take backs, you stay as a member from now on.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <p v-if="promoteError" class="text-sm text-destructive">{{ promoteError }}</p>
@@ -203,15 +202,14 @@ function statusTitle(member: Member) {
             Members no longer list it or fetch from it first, and it can't be approved again. It keeps what it already synced.
           </AlertDialogDescription>
           <AlertDialogDescription v-else>
-            A removed device reads nothing sent after its removal and gets no new rooms. To come back it has to ask to
-            join again.
+            The removed device can't read anymore and will have to rejoin.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <p v-if="removeError" class="text-sm text-destructive">{{ removeError }}</p>
         <AlertDialogFooter>
           <AlertDialogCancel :disabled="removeBusy">Cancel</AlertDialogCancel>
           <PxButton v-if="removing?.is_relay" class="text-destructive" :disabled="removeBusy" @click="remove(false)">
-            Remove relay
+            Remove root node
           </PxButton>
           <template v-else>
             <PxButton class="text-destructive" :disabled="removeBusy" @click="remove(false)">

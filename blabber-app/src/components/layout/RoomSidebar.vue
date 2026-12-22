@@ -79,7 +79,7 @@ function openRoom(roomId: string) {
 async function handleLeave() {
   leaveError.value = null;
   if (successors.value.length > 0 && !successor.value) {
-    leaveError.value = 'Pick the member who becomes the admin first.';
+    leaveError.value = 'Pick a new admin first.';
     return;
   }
   leaving.value = true;
@@ -111,7 +111,7 @@ async function joinChannel(channelId: string) {
   <div v-bind="frameAttrs('segment')" :style="frameStyle('segment')" class="px-frame flex h-full w-60 min-w-40 flex-col">
     <div class="flex h-12 shrink-0 items-center justify-between px-line-b px-4">
       <span class="flex min-w-0 items-center gap-1.5">
-        <PxIcon v-if="encrypted" name="lock" class="shrink-0 text-muted-foreground" title="End-to-end encrypted space" />
+        <PxIcon v-if="encrypted" name="lock" class="shrink-0 text-muted-foreground" title="Encrypted space" />
         <span class="truncate font-semibold text-title-space">{{ space?.name ?? 'Space' }}</span>
       </span>
       <div class="flex items-center gap-1">
@@ -139,7 +139,7 @@ async function joinChannel(channelId: string) {
           v-if="encrypted && isAdmin"
           frame="ghostbutton"
           class="text-muted-foreground hover:text-foreground"
-          title="Add a relay (blabber-root server)"
+          title="Add a root node"
           @click="addRelayOpen = true"
         >
           <PxIcon name="server" />
@@ -148,7 +148,7 @@ async function joinChannel(channelId: string) {
           v-if="!encrypted"
           frame="ghostbutton"
           class="text-muted-foreground hover:text-foreground"
-          title="Get relay invite (for a blabber-root server - never carries this space's decryption key)"
+          title="Get root node invite (never carries this space's decryption key)"
           @click="handleShareRelay"
         >
           <PxIcon name="check" v-if="relayCopied" class="text-primary" />

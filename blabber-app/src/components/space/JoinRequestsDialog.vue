@@ -43,22 +43,22 @@ async function admit(request: JoinRequest) {
         </DialogDescription>
       </DialogHeader>
 
-      <div class="flex flex-col gap-2">
+      <div class="flex max-h-[60vh] min-w-0 flex-col gap-2 overflow-y-auto">
         <div
           v-for="request in requests"
           :key="request.device"
           class="flex items-center justify-between gap-3 px-line-b pb-2"
         >
-          <div class="min-w-0">
+          <div class="min-w-0 flex-1">
             <div class="truncate text-name">{{ request.display_name }}</div>
-            <div class="truncate font-mono text-xs text-muted-foreground" :title="request.endpoint_id">
+            <div class="font-mono text-xs break-all text-muted-foreground">
               {{ request.endpoint_id }}
             </div>
             <div v-if="request.known_identity" class="text-xs text-muted-foreground">
               Another device of a current member
             </div>
           </div>
-          <PxButton :disabled="admitting !== null" @click="admit(request)">
+          <PxButton class="shrink-0" :disabled="admitting !== null" @click="admit(request)">
             {{ admitting === request.device ? 'Admitting...' : 'Admit' }}
           </PxButton>
         </div>
