@@ -9,7 +9,7 @@ import PxIcon from '@/components/pixel/PxIcon.vue';
 import PxButton from '@/components/pixel/PxButton.vue';
 import {
   AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription,
-  AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
+  AlertDialogFooter, AlertDialogCancel,
 } from '@/components/ui/alert-dialog';
 
 const props = defineProps<{ spaceId: string }>();
@@ -188,9 +188,9 @@ function statusTitle(member: Member) {
         <p v-if="promoteError" class="text-sm text-destructive">{{ promoteError }}</p>
         <AlertDialogFooter>
           <AlertDialogCancel :disabled="promoteBusy">Cancel</AlertDialogCancel>
-          <AlertDialogAction :disabled="promoteBusy" @click.prevent="promote">
+          <PxButton :disabled="promoteBusy" @click="promote">
             {{ promoteBusy ? 'Handing over...' : 'Make admin' }}
-          </AlertDialogAction>
+          </PxButton>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -210,16 +210,16 @@ function statusTitle(member: Member) {
         <p v-if="removeError" class="text-sm text-destructive">{{ removeError }}</p>
         <AlertDialogFooter>
           <AlertDialogCancel :disabled="removeBusy">Cancel</AlertDialogCancel>
-          <AlertDialogAction v-if="removing?.is_relay" class="text-destructive" :disabled="removeBusy" @click.prevent="remove(false)">
+          <PxButton v-if="removing?.is_relay" class="text-destructive" :disabled="removeBusy" @click="remove(false)">
             Remove relay
-          </AlertDialogAction>
+          </PxButton>
           <template v-else>
-            <AlertDialogAction class="text-destructive" :disabled="removeBusy" @click.prevent="remove(false)">
+            <PxButton class="text-destructive" :disabled="removeBusy" @click="remove(false)">
               This device
-            </AlertDialogAction>
-            <AlertDialogAction class="text-destructive" :disabled="removeBusy" @click.prevent="remove(true)">
+            </PxButton>
+            <PxButton class="text-destructive" :disabled="removeBusy" @click="remove(true)">
               All their devices
-            </AlertDialogAction>
+            </PxButton>
           </template>
         </AlertDialogFooter>
       </AlertDialogContent>

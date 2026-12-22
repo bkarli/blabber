@@ -5,7 +5,7 @@ import {
 } from '@/components/ui/sheet';
 import {
   AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription,
-  AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
+  AlertDialogFooter, AlertDialogCancel,
 } from '@/components/ui/alert-dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
@@ -303,13 +303,13 @@ async function handleLogout(){
       <p v-if="deleteError" class="text-sm text-destructive">{{ deleteError }}</p>
       <AlertDialogFooter>
         <AlertDialogCancel :disabled="deleting">Cancel</AlertDialogCancel>
-        <AlertDialogAction
+        <PxButton
           class="text-destructive"
           :disabled="deleting"
-          @click.prevent="handleDelete"
+          @click="handleDelete"
         >
           {{ deleting ? 'Deleting...' : 'Delete Identity' }}
-        </AlertDialogAction>
+        </PxButton>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>

@@ -7,7 +7,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import PxButton from '@/components/pixel/PxButton.vue';
 import {
   AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription,
-  AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
+  AlertDialogFooter, AlertDialogCancel,
 } from '@/components/ui/alert-dialog';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { useAppStore } from '@/stores/app';
@@ -292,13 +292,13 @@ async function joinChannel(channelId: string) {
         <p v-if="leaveError" class="text-sm text-destructive">{{ leaveError }}</p>
         <AlertDialogFooter>
           <AlertDialogCancel :disabled="leaving">Cancel</AlertDialogCancel>
-          <AlertDialogAction
+          <PxButton
             class="text-destructive"
             :disabled="leaving"
-            @click.prevent="handleLeave"
+            @click="handleLeave"
           >
             {{ leaving ? 'Leaving...' : 'Leave Space' }}
-          </AlertDialogAction>
+          </PxButton>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

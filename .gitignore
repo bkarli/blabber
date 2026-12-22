@@ -17,4 +17,4 @@ blabber-ios/DerivedDataDevice/
 blabber-ios/.DS_Store
 target/ios-xcframework/
 *.xcuserstate
-.claude/
+
