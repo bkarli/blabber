@@ -737,7 +737,11 @@ fn space_of(event: &AppEvent) -> Option<Uuid> {
         | AppEvent::SpaceAdded { space_id, .. }
         | AppEvent::SpaceRemoved { space_id }
         | AppEvent::JoinRequestsChanged { space_id }
-        | AppEvent::RelayActivity { space_id, .. } => Some(*space_id),
+        | AppEvent::RelayActivity { space_id, .. }
+        | AppEvent::ArchiveChanged { space_id, .. }
+        | AppEvent::UnlockRequestsChanged { space_id }
+        | AppEvent::RoomRemoved { space_id, .. }
+        | AppEvent::ArchiveRoomsChanged { space_id } => Some(*space_id),
         AppEvent::OnlineChanged { .. } | AppEvent::CallStateChanged { .. } => None,
     }
 }

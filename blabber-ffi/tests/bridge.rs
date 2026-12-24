@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use blabber_ffi::{AppEventFfi, BlabberClient, EventListener, MessageContentFfi};
+use blabber_ffi::{AppEventFfi, ArchiveStatusFfi, BlabberClient, EventListener, MessageContentFfi};
 use tempfile::TempDir;
 
 #[derive(Default)]
@@ -16,6 +16,14 @@ impl EventListener for Recorder {
 impl Recorder {
     fn any(&self, f: impl Fn(&AppEventFfi) -> bool) -> bool {
         self.0.lock().unwrap().iter().any(f)
+    }
+
+    fn len(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+
+    fn any_after(&self, from: usize, f: impl Fn(&AppEventFfi) -> bool) -> bool {
+        self.0.lock().unwrap().iter().skip(from).any(f)
     }
 }
 
@@ -215,6 +223,95 @@ fn an_encrypted_space_is_administered_through_the_bridge() {
         "the removed device sees no members"
     );
     assert!(a.client.snapshot().unwrap().broken.is_empty());
+}
+
+fn archive_status(client: &BlabberClient, space_id: &str, room_id: &str) -> Option<ArchiveStatusFfi> {
+    client
+        .snapshot()
+        .ok()?
+        .spaces
+        .into_iter()
+        .find(|sp| sp.id == space_id)?
+        .archives
+        .remove(room_id)
+        .map(|view| view.status)
+}
+
+#[test]
+fn an_archive_room_is_unlocked_through_the_bridge() {
+    let a = peer("Alice");
+    let b = peer("Bob");
+    let space = a.client.create_server("Vault".into(), true).unwrap();
+    let admin = space.device.clone().unwrap();
+    let joined = b.client.join_space(a.client.get_invite(space.id.clone()).unwrap()).unwrap();
+    let member = joined.device.clone().unwrap();
+    let mut request = None;
+    assert!(wait_for(60, || {
+        request = a.client.join_requests(space.id.clone()).unwrap().into_iter().find(|r| r.device == member);
+        request.is_some()
+    }));
+    let request = request.unwrap();
+    a.client.admit(space.id.clone(), request.device, request.endpoint_id).unwrap();
+    assert!(wait_for(60, || knows_member(&a.client, &space.id, 2) && knows_member(&b.client, &space.id, 2)));
+
+    let room = a
+        .client
+        .create_archive_room(space.id.clone(), " vault ".into(), 2, vec![admin.clone(), member.clone()])
+        .unwrap()
+        .expect("the admin is a shareholder, so it gets the room");
+    assert_eq!(room.name, "vault");
+    for peer in [&a, &b] {
+        assert!(
+            wait_for(120, || archive_status(&peer.client, &space.id, &room.id) == Some(ArchiveStatusFfi::Unlocked)),
+            "both shareholders finish the key setup"
+        );
+    }
+
+    a.client.send_message(space.id.clone(), room.id.clone(), "from alice".into()).unwrap();
+    b.client.send_message(space.id.clone(), room.id.clone(), "from bob".into()).unwrap();
+    assert!(wait_for(60, || b.client.list_messages(space.id.clone(), room.id.clone()).unwrap().len() == 2));
+
+    b.client.lock_archive(space.id.clone(), room.id.clone()).unwrap();
+    assert!(b.client.list_messages(space.id.clone(), room.id.clone()).unwrap().is_empty(), "a locked room lists nothing");
+    assert_eq!(archive_status(&b.client, &space.id, &room.id), Some(ArchiveStatusFfi::Locked));
+
+    assert_eq!(
+        b.client.request_unlock(space.id.clone(), room.id.clone()).unwrap(),
+        ArchiveStatusFfi::Unlocking { approvals: 1, needed: 2 }
+    );
+    let mut asked = Vec::new();
+    assert!(
+        wait_for(60, || {
+            asked = a.client.unlock_requests(space.id.clone()).unwrap();
+            asked.iter().any(|r| r.device == member && r.room_id == room.id)
+                && a.events.any(|e| matches!(e, AppEventFfi::UnlockRequestsChanged { space_id } if *space_id == space.id))
+        }),
+        "the other shareholder lists the request and was told about it"
+    );
+    let seen = b.events.len();
+    let ids: Vec<String> = asked.iter().map(|r| r.request.clone()).collect();
+    assert_eq!(a.client.share_unlock(space.id.clone(), ids.clone()).unwrap(), ids);
+
+    assert!(
+        wait_for(60, || b.events.any_after(seen, |e| matches!(
+            e,
+            AppEventFfi::ArchiveChanged { room_id, archive, .. }
+                if *room_id == room.id && archive.status == ArchiveStatusFfi::Unlocked
+        )) && b.client.list_messages(space.id.clone(), room.id.clone()).unwrap().len() == 2),
+        "the requester is unlocked and has its history back"
+    );
+    let mut texts: Vec<String> = b
+        .client
+        .list_messages(space.id.clone(), room.id.clone())
+        .unwrap()
+        .into_iter()
+        .filter_map(|m| match m.content {
+            MessageContentFfi::Text { text } => Some(text),
+            _ => None,
+        })
+        .collect();
+    texts.sort();
+    assert_eq!(texts, ["from alice", "from bob"]);
 }
 
 #[test]

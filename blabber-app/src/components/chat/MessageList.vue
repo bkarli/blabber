@@ -9,11 +9,16 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { useAppStore, type MessageContent as MsgContent } from '@/stores/app';
 import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
 import PxIcon from '@/components/pixel/PxIcon.vue';
+import { LOCKED_TEXT, hidesHistory } from '@/lib/archive';
 
 const props = defineProps<{ spaceId: string; roomId: string }>();
 const store = useAppStore();
 
-const messages = computed(() => store.messagesFor(props.roomId));
+const locked = computed(() => {
+  const archive = store.archiveFor(props.roomId);
+  return !!archive && hidesHistory(archive.status);
+});
+const messages = computed(() => (locked.value ? [] : store.messagesFor(props.roomId)));
 
 interface ContentWithTime {
   id: string;
@@ -160,13 +165,18 @@ function formatTime(ms: number) {
                   <p class="truncate text-sm font-medium">{{ item.content.File.filename }}</p>
                   <p class="text-xs opacity-70">{{ (item.content.File.size / 1024).toFixed(1) }} KB</p>
                 </div>
+                <PxIcon name="download" class="shrink-0 opacity-70" />
               </div>
             </template>
           </BubbleGroup>
         </MessageContent>
       </Message>
 
-      <p v-if="messages.length === 0" class="py-8 text-center text-sm text-muted-foreground">
+      <div v-if="locked" class="flex flex-col items-center gap-2 py-8 text-center text-sm text-muted-foreground">
+        <PxIcon name="eye-off" :scale="2" />
+        <p>{{ LOCKED_TEXT }}</p>
+      </div>
+      <p v-else-if="messages.length === 0" class="py-8 text-center text-sm text-muted-foreground">
         No messages yet. Say hello!
       </p>
     </div>

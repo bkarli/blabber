@@ -5,11 +5,11 @@
 use std::collections::HashMap;
 
 use blabber_core::call_rooms::CallState;
-use blabber_core::events::AppEvent;
+use blabber_core::events::{AppEvent, ArchiveStatus, ArchiveView};
 use blabber_core::node::{BrokenSpaceView, Snapshot};
 use blabber_core::presence::{ConnectionKind, MemberView};
 use blabber_core::room::{MessageContent, MessageView};
-use blabber_core::space::{JoinRequestView, Member, RoomInfo, Space, SpaceSnapshot};
+use blabber_core::space::{JoinRequestView, Member, RoomInfo, Space, SpaceSnapshot, UnlockRequestView};
 
 // ---------------------------------------------------------------------------
 // Rooms & messages
@@ -24,6 +24,71 @@ pub struct RoomInfoFfi {
 impl From<RoomInfo> for RoomInfoFfi {
     fn from(r: RoomInfo) -> Self {
         Self { id: r.id.to_string(), name: r.name }
+    }
+}
+
+#[derive(uniffi::Enum, Clone, PartialEq, Eq, Debug)]
+pub enum ArchiveStatusFfi {
+    SettingUp,
+    Failed,
+    Locked,
+    Unlocking { approvals: u32, needed: u32 },
+    Unlocked,
+}
+
+impl From<ArchiveStatus> for ArchiveStatusFfi {
+    fn from(s: ArchiveStatus) -> Self {
+        match s {
+            ArchiveStatus::SettingUp => Self::SettingUp,
+            ArchiveStatus::Failed => Self::Failed,
+            ArchiveStatus::Locked => Self::Locked,
+            ArchiveStatus::Unlocking { approvals, needed } => Self::Unlocking { approvals, needed },
+            ArchiveStatus::Unlocked => Self::Unlocked,
+        }
+    }
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct ArchiveViewFfi {
+    pub status: ArchiveStatusFfi,
+    pub k: u8,
+    pub shareholders: Vec<String>,
+    pub available: u32,
+    pub reopenable: bool,
+    pub fingerprint: Option<String>,
+}
+
+impl From<ArchiveView> for ArchiveViewFfi {
+    fn from(v: ArchiveView) -> Self {
+        Self {
+            status: v.status.into(),
+            k: v.k,
+            shareholders: v.shareholders,
+            available: v.available as u32,
+            reopenable: v.reopenable,
+            fingerprint: v.fingerprint,
+        }
+    }
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct UnlockRequestFfi {
+    pub request: String,
+    pub room_id: String,
+    pub device: String,
+    pub display_name: String,
+    pub received_at: u64,
+}
+
+impl From<UnlockRequestView> for UnlockRequestFfi {
+    fn from(r: UnlockRequestView) -> Self {
+        Self {
+            request: r.request.to_string(),
+            room_id: r.room_id.to_string(),
+            device: r.device,
+            display_name: r.display_name,
+            received_at: r.received_at,
+        }
     }
 }
 
@@ -212,6 +277,7 @@ pub struct SpaceSnapshotFfi {
     pub participants: HashMap<String, Vec<String>>,
     pub admin: Option<String>,
     pub device: Option<String>,
+    pub archives: HashMap<String, ArchiveViewFfi>,
 }
 
 impl From<SpaceSnapshot> for SpaceSnapshotFfi {
@@ -229,6 +295,7 @@ impl From<SpaceSnapshot> for SpaceSnapshotFfi {
                 .collect(),
             admin: s.admin,
             device: s.device,
+            archives: s.archives.into_iter().map(|(room_id, view)| (room_id.to_string(), view.into())).collect(),
         }
     }
 }
@@ -274,6 +341,10 @@ pub enum AppEventFfi {
     JoinRequestsChanged { space_id: String },
     SpaceRemoved { space_id: String },
     CallStateChanged { call: Option<CallStateFfi> },
+    ArchiveChanged { space_id: String, room_id: String, archive: ArchiveViewFfi },
+    UnlockRequestsChanged { space_id: String },
+    RoomRemoved { space_id: String, room_id: String },
+    ArchiveRoomsChanged { space_id: String },
     /// Core cued a sound effect (e.g. "call-join"); the app plays it natively.
     /// FFI-only: core has no audio output on iOS.
     SoundEffect { name: String },
@@ -343,6 +414,21 @@ impl AppEventFfi {
                 call: call.map(Into::into),
             },
             AppEvent::RelayActivity { .. } => return None,
+            AppEvent::ArchiveChanged { space_id, room_id, archive } => Self::ArchiveChanged {
+                space_id: space_id.to_string(),
+                room_id: room_id.to_string(),
+                archive: archive.into(),
+            },
+            AppEvent::UnlockRequestsChanged { space_id } => Self::UnlockRequestsChanged {
+                space_id: space_id.to_string(),
+            },
+            AppEvent::RoomRemoved { space_id, room_id } => Self::RoomRemoved {
+                space_id: space_id.to_string(),
+                room_id: room_id.to_string(),
+            },
+            AppEvent::ArchiveRoomsChanged { space_id } => Self::ArchiveRoomsChanged {
+                space_id: space_id.to_string(),
+            },
         })
     }
 }

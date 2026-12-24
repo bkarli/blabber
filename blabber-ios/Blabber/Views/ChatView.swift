@@ -21,10 +21,16 @@ struct ChatView: View {
     @State private var memberAction: MemberViewFfi?
     @State private var promoting: MemberViewFfi?
     @State private var lightbox: UIImage?
+    @State private var showArchiveDetails = false
+    @State private var showRemove = false
+    @State private var archiveBusy = false
+    @State private var archiveError: String?
     /// Bumped to make the message list jump to the newest message.
     @State private var scrollToBottom = 0
 
-    private var messages: [MessageViewFfi] { service.messages(roomId) }
+    private var archive: ArchiveViewFfi? { service.archivesByRoom[roomId] }
+    private var messages: [MessageViewFfi] { archive?.hidesHistory == true ? [] : service.messages(roomId) }
+    private var blocked: String? { archive?.inputBlockedText }
 
     var body: some View {
         ZStack {
@@ -32,6 +38,8 @@ struct ChatView: View {
                 header
                 PxLine()
                 MessageList(spaceId: spaceId, roomId: roomId, messages: messages,
+                            emptyText: archive?.hidesHistory == true ? archiveLockedText : "No messages yet. Say hello!",
+                            emptyIcon: archive?.hidesHistory == true ? "eye-off" : nil,
                             scrollToBottom: scrollToBottom, openImage: openImage)
                     .background(Theme.chat)
                 PxLine()
@@ -76,7 +84,8 @@ struct ChatView: View {
                 showMembers = true
             }
         }
-        .onDisappear { Task { await service.setActiveRoom(spaceId: nil, roomId: nil) } }
+        .onDisappear { Task { await service.leaveActiveRoom(roomId) } }
+        .onChange(of: archive?.status) { _, _ in archiveError = nil }
         .pxDialog(isPresented: memberActionBinding, title: memberAction.map { $0.isRelay ? "Remove root node \"\($0.displayName)\"?" : "Remove \"\($0.displayName)\"?" } ?? "") {
             if let member = memberAction {
                 MemberActionForm(spaceId: spaceId, member: member) { memberAction = nil }
@@ -88,6 +97,14 @@ struct ChatView: View {
                 PromoteForm(spaceId: spaceId, member: member) { promoting = nil }
                     .id(member.authorId)
             }
+        }
+        .pxDialog(isPresented: $showArchiveDetails, title: roomName) {
+            if let archive {
+                ArchiveDetails(spaceId: spaceId, archive: archive)
+            }
+        }
+        .pxDialog(isPresented: $showRemove, title: "Private rooms") {
+            PrivateRoomsForm(spaceId: spaceId, roomId: roomId) { showRemove = false }
         }
         .photosPicker(isPresented: $showPhotoPicker, selection: $photoItem, matching: .images)
         .onChange(of: photoItem) { _, item in Task { await attach(item) } }
@@ -112,13 +129,64 @@ struct ChatView: View {
             }
             .buttonStyle(PxPlainPressStyle())
             .padding(.leading, 11)
-            PxIcon("hash")
+            PxIcon(archive == nil ? "hash" : "lock")
                 .padding(.trailing, 6)
-            Text(roomName)
-                .font(Theme.font(20, bold: true))
-                .foregroundStyle(Theme.titleName)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(roomName)
+                    .font(Theme.font(20, bold: true))
+                    .foregroundStyle(Theme.titleName)
+                    .lineLimit(1)
+                if let archive {
+                    Button { showArchiveDetails = true } label: {
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 4) {
+                                if let icon = archive.statusIcon {
+                                    PxIcon(icon, scale: 2.0 / 3.0, color: icon == "triangle-alert" ? Theme.destructive : Theme.mutedFg)
+                                }
+                                Text(archive.statusText)
+                                    .font(Theme.font(12))
+                                    .foregroundStyle(Theme.mutedFg)
+                                    .lineLimit(1)
+                            }
+                            if let warning = archive.warningText {
+                                HStack(spacing: 4) {
+                                    PxIcon("triangle-alert", scale: 2.0 / 3.0, color: Theme.destructive)
+                                    Text(warning)
+                                        .font(Theme.font(12))
+                                        .foregroundStyle(Theme.destructive)
+                                        .lineLimit(1)
+                                }
+                            }
+                            if let archiveError {
+                                Text(archiveError)
+                                    .font(Theme.font(12))
+                                    .foregroundStyle(Theme.destructive)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
             Spacer(minLength: 8)
+            if let archive {
+                switch archive.status {
+                case .locked:
+                    PxIconButton(icon: "lock-open") { toggleLock(unlock: true) }
+                        .frame(width: 44, height: 44)
+                        .disabled(archiveBusy)
+                case .unlocking, .unlocked:
+                    PxIconButton(icon: "lock") { toggleLock(unlock: false) }
+                        .frame(width: 44, height: 44)
+                        .disabled(archiveBusy)
+                case .settingUp, .failed:
+                    EmptyView()
+                }
+                if service.isAdmin(spaceId) {
+                    PxIconButton(icon: "trash-2") { showRemove = true }
+                        .frame(width: 44, height: 44)
+                }
+            }
             PxIconButton(icon: "users") { showMembers = true }
                 .frame(width: 44, height: 44)
                 .padding(.trailing, 5)
@@ -130,19 +198,20 @@ struct ChatView: View {
         HStack(alignment: .bottom, spacing: 0) {
             PxIconButton(icon: "image") { showPhotoPicker = true }
                 .frame(width: 44, height: 44)
-                .disabled(sending)
+                .disabled(sending || blocked != nil)
             PxIconButton(icon: "paperclip") { showFileImporter = true }
                 .frame(width: 44, height: 44)
-                .disabled(sending)
-            PxTextField(placeholder: "", text: $draft, maxLines: 3, submitLabel: .send, onSubmit: send,
+                .disabled(sending || blocked != nil)
+            PxTextField(placeholder: blocked ?? "", text: $draft, maxLines: 3, submitLabel: .send, onSubmit: send,
                         onFocusChange: { if $0 { scrollToBottom += 1 } })
                 .padding(.leading, 3)
                 .padding(.trailing, 6)
+                .disabled(blocked != nil)
             Button(action: send) {
                 PxIcon("send", color: Theme.primaryFg)
             }
             .buttonStyle(PxButtonStyle(frame: "sendbutton", sound: false))
-            .disabled(sending)
+            .disabled(sending || blocked != nil)
             .padding(.trailing, 9)
         }
         .padding(.leading, 6)
@@ -152,9 +221,27 @@ struct ChatView: View {
 
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !sending else { return }
+        guard !text.isEmpty, !sending, blocked == nil else { return }
         draft = ""
         Task { await service.sendMessage(spaceId: spaceId, roomId: roomId, content: text) }
+    }
+
+    private func toggleLock(unlock: Bool) {
+        guard !archiveBusy else { return }
+        archiveBusy = true
+        archiveError = nil
+        Task {
+            do {
+                if unlock {
+                    try await service.requestUnlock(spaceId: spaceId, roomId: roomId)
+                } else {
+                    try await service.lockArchive(spaceId: spaceId, roomId: roomId)
+                }
+            } catch {
+                archiveError = error.blabberMessage
+            }
+            archiveBusy = false
+        }
     }
 
     private func openImage(_ mediaKey: String) {
@@ -189,6 +276,77 @@ struct ChatView: View {
     }
 }
 
+let archiveLockedText = "This private room is locked. Unlock it to read and write."
+
+extension ArchiveViewFfi {
+    var statusText: String {
+        switch status {
+        case .settingUp: return "Setting up, waiting for every member to come online"
+        case .failed: return "Key setup failed, ask the admin to create a new room"
+        case .locked: return "History locked"
+        case .unlocking(let approvals, let needed): return "Unlocking \(approvals) of \(needed)"
+        case .unlocked: return "Unlocked"
+        }
+    }
+
+    var statusIcon: String? {
+        switch status {
+        case .settingUp, .unlocking: return "hourglass"
+        case .failed: return "triangle-alert"
+        case .locked, .unlocked: return nil
+        }
+    }
+
+    var warningText: String? {
+        reopenable ? nil : "Only \(available) of the \(k) needed members are left, the history can't be reopened"
+    }
+
+    var hidesHistory: Bool {
+        switch status {
+        case .locked, .unlocking: return true
+        case .settingUp, .failed, .unlocked: return false
+        }
+    }
+
+    var inputBlockedText: String? {
+        switch status {
+        case .locked: return archiveLockedText
+        case .settingUp, .failed, .unlocking: return statusText
+        case .unlocked: return nil
+        }
+    }
+}
+
+private struct ArchiveDetails: View {
+    @EnvironmentObject var service: BlabberService
+    let spaceId: String
+    let archive: ArchiveViewFfi
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(archive.statusText).font(Theme.font(15)).foregroundStyle(Theme.foreground)
+            if let warning = archive.warningText {
+                Text(warning).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+            }
+            if let fingerprint = archive.fingerprint {
+                Text("Fingerprint: \(fingerprint)")
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(Theme.titleName)
+                    .textSelection(.enabled)
+            }
+            Text("Members: " + archive.shareholders.map { service.displayName(spaceId: spaceId, authorId: $0) }
+                    .joined(separator: ", "))
+                .font(Theme.font(14))
+                .foregroundStyle(Theme.mutedFg)
+            if case .unlocking = archive.status {
+                Text("Requests expire after 24 hours, lock and unlock to ask again.")
+                    .font(Theme.font(13))
+                    .foregroundStyle(Theme.mutedFg)
+            }
+        }
+    }
+}
+
 // MARK: - Messages
 
 /// Consecutive messages by one author, shown under a single name + time header.
@@ -204,6 +362,8 @@ private struct MessageList: View {
     let spaceId: String
     let roomId: String
     let messages: [MessageViewFfi]
+    let emptyText: String
+    var emptyIcon: String? = nil
     let scrollToBottom: Int
     let openImage: (String) -> Void
 
@@ -228,10 +388,14 @@ private struct MessageList: View {
                             .id(group.id)
                     }
                     if messages.isEmpty {
-                        Text("No messages yet. Say hello!")
-                            .font(Theme.font(15))
-                            .foregroundStyle(Theme.mutedFg)
-                            .padding(.vertical, 32)
+                        VStack(spacing: 8) {
+                            if let emptyIcon { PxIcon(emptyIcon, scale: 2, color: Theme.mutedFg) }
+                            Text(emptyText)
+                                .font(Theme.font(15))
+                                .foregroundStyle(Theme.mutedFg)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(.vertical, 32)
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -391,7 +555,7 @@ private struct MemberList: View {
                                 PxIconButton(icon: "crown", color: Theme.mutedFg, scale: 2.0 / 3.0) { promote(m) }
                                     .frame(width: 36, height: 36)
                             }
-                            PxIconButton(icon: "trash-2", color: Theme.mutedFg, scale: 2.0 / 3.0) { act(m) }
+                            PxIconButton(icon: m.isRelay ? "trash-2" : "user-minus", color: Theme.mutedFg, scale: 2.0 / 3.0) { act(m) }
                                 .frame(width: 36, height: 36)
                         }
                     }

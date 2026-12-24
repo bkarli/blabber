@@ -134,7 +134,7 @@ function statusTitle(member: Member) {
             v-bind="frameAttrs('avatar')"
             :style="frameStyle('avatar')"
             class="px-frame relative flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground"
-            title="Root node - can seed this space's data but never decrypt it"
+            title="Root node, stores this space's data but can't read it"
           >
             <PxIcon name="server" />
             <span
@@ -166,7 +166,7 @@ function statusTitle(member: Member) {
             :title="`Remove ${member.display_name}`"
             @click="askRemove(member)"
           >
-            <PxIcon name="trash-2" />
+            <PxIcon :name="member.is_relay ? 'trash-2' : 'user-minus'" />
           </PxButton>
         </div>
 

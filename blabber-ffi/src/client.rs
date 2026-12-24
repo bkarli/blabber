@@ -412,6 +412,85 @@ impl BlabberClient {
         })
     }
 
+    pub fn create_archive_room(
+        &self,
+        space_id: String,
+        name: String,
+        k: u8,
+        shareholders: Vec<String>,
+    ) -> FfiResult<Option<RoomInfoFfi>> {
+        let space_id = parse_uuid(&space_id)?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Room name cannot be empty".into());
+        }
+        let shareholders = shareholders
+            .into_iter()
+            .map(|device| device.parse::<iroh_docs::AuthorId>())
+            .collect::<Result<Vec<_>, _>>()?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            let node = require_node(&guard)?;
+            let space = node.space(space_id)?;
+            let author = space.writable_author()?;
+            let room = space.create_archive_room(node, author, name, k, shareholders).await?;
+            Ok(room.map(Into::into))
+        })
+    }
+
+    pub fn lock_archive(&self, space_id: String, room_id: String) -> FfiResult<()> {
+        let space_id = parse_uuid(&space_id)?;
+        let room_id = parse_uuid(&room_id)?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            Ok(require_node(&guard)?.lock_archive(space_id, room_id).await?)
+        })
+    }
+
+    pub fn request_unlock(&self, space_id: String, room_id: String) -> FfiResult<ArchiveStatusFfi> {
+        let space_id = parse_uuid(&space_id)?;
+        let room_id = parse_uuid(&room_id)?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            Ok(require_node(&guard)?.request_unlock(space_id, room_id).await?.into())
+        })
+    }
+
+    pub fn unlock_requests(&self, space_id: String) -> FfiResult<Vec<UnlockRequestFfi>> {
+        let space_id = parse_uuid(&space_id)?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            Ok(require_node(&guard)?.unlock_requests(space_id).await?.into_iter().map(Into::into).collect())
+        })
+    }
+
+    pub fn share_unlock(&self, space_id: String, requests: Vec<String>) -> FfiResult<Vec<String>> {
+        let space_id = parse_uuid(&space_id)?;
+        let requests = requests.iter().map(|request| parse_uuid(request)).collect::<FfiResult<Vec<_>>>()?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            let answered = require_node(&guard)?.share_unlock(space_id, requests).await?;
+            Ok(answered.into_iter().map(|request| request.to_string()).collect())
+        })
+    }
+
+    pub fn remove_archive_room(&self, space_id: String, room_id: String) -> FfiResult<()> {
+        let space_id = parse_uuid(&space_id)?;
+        let room_id = parse_uuid(&room_id)?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            Ok(require_node(&guard)?.remove_archive_room(space_id, room_id).await?)
+        })
+    }
+
+    pub fn archive_rooms(&self, space_id: String) -> FfiResult<Vec<RoomInfoFfi>> {
+        let space_id = parse_uuid(&space_id)?;
+        self.block_on(async {
+            let guard = self.node.lock().await;
+            Ok(require_node(&guard)?.archive_rooms(space_id).await?.into_iter().map(Into::into).collect())
+        })
+    }
+
     pub fn create_call_room(&self, space_id: String, name: String) -> FfiResult<RoomInfoFfi> {
         let space_id = parse_uuid(&space_id)?;
         let name = name.trim();

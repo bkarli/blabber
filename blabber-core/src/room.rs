@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::{SystemTime, UNIX_EPOCH}};
+use std::{collections::HashMap, sync::{Arc, Mutex as StdMutex, OnceLock}, time::{SystemTime, UNIX_EPOCH}};
 use crate::sealed_doc::Change;
 use base64::{engine::general_purpose::STANDARD as base64_engine, Engine as _};
 use image::imageops::FilterType;
@@ -13,12 +13,47 @@ use zeroize::Zeroizing;
 
 use crate::{events::AppEvent, sealed_doc::SealedDoc};
 use crate::message_store::{MessageStore, MessageStoreRoot};
+use crate::archive_store::{self, ArchiveLog, Delivered};
+use crate::threshold::Header;
 use crate::group_space::GroupSpace;
 use data_encoding::HEXLOWER;
 
 const MSG_PREFIX: &str = "msg/";
 const MEDIA_PREFIX: &str = "media/";
 const MEDIA_KEY_SEPARATOR: char = '#';
+const LOCKED: &str = "the archive is locked; unlock it first";
+
+enum RoomStore {
+    Plain(MessageStore),
+    Archive(Box<ArchiveLog>),
+    Removed,
+}
+
+#[derive(Default)]
+struct ArchiveSession {
+    locked: bool,
+    failed: bool,
+    live: HashMap<Uuid, String>,
+}
+
+impl ArchiveSession {
+    fn sync(&mut self, store: &Option<RoomStore>, ready: bool) {
+        self.locked = match store {
+            Some(RoomStore::Archive(log)) => log.locked(),
+            Some(RoomStore::Removed) => true,
+            _ => ready,
+        };
+    }
+
+    fn relock(&mut self, store: &Option<RoomStore>, ready: bool) {
+        self.sync(store, ready);
+        self.live.clear();
+    }
+
+    fn count(&self, me: Option<&str>) -> u64 {
+        self.live.values().filter(|author| me != Some(author.as_str())).count() as u64
+    }
+}
 
 fn media_file_key(hex: &str) -> Option<Zeroizing<[u8; 32]>> {
     let bytes = Zeroizing::new(HEXLOWER.decode(hex.as_bytes()).ok()?);
@@ -79,7 +114,10 @@ pub struct Room {
     // None for blind relay
     sealed: Option<Sealed>,
     group: Option<Arc<GroupSpace>>,
-    store: Arc<Mutex<Option<MessageStore>>>,
+    store: Arc<Mutex<Option<RoomStore>>>,
+    archive: bool,
+    session: Arc<StdMutex<ArchiveSession>>,
+    archive_root: Arc<OnceLock<MessageStoreRoot>>,
 }
 
 impl Room {
@@ -132,6 +170,9 @@ impl Room {
             sealed,
             group: None,
             store: Default::default(),
+            archive: false,
+            session: Default::default(),
+            archive_root: Default::default(),
         }
     }
 
@@ -139,7 +180,149 @@ impl Room {
         self.group = group;
         self
     }
-    
+
+    pub(crate) fn with_archive(mut self, archive: bool) -> Self {
+        self.archive = archive;
+        self
+    }
+
+    pub(crate) fn is_archive(&self) -> bool {
+        self.archive
+    }
+
+    pub(crate) fn archive_locked(&self) -> bool {
+        self.session.lock().unwrap().locked
+    }
+
+    pub(crate) fn archive_live_count(&self, me: Option<&str>) -> u64 {
+        self.session.lock().unwrap().count(me)
+    }
+
+    fn archive_keys_ready(&self) -> bool {
+        self.group.as_ref().is_some_and(|group| group.archive_ready(self.id).is_ok())
+    }
+
+    fn writable(&self) -> Result<&Sealed> {
+        if self.archive {
+            self.group.as_ref().context("an archive room needs its space's group")?.archive_ready(self.id)?;
+            if self.archive_locked() {
+                anyhow::bail!(LOCKED);
+            }
+        }
+        self.sealed()
+    }
+
+    async fn ensure_archive_log(&self, store: &mut Option<RoomStore>) {
+        let ready = self.archive_keys_ready();
+        let root = self.archive_root.get();
+        let failed = self.session.lock().unwrap().failed;
+        if store.is_none()
+            && ready
+            && !failed
+            && let (Some(group), Some(root)) = (self.group.as_ref(), root)
+            && let Some((params, public, dev)) = group.archive_sealing(self.id).await
+        {
+            match ArchiveLog::open(root, self.id, params, public, dev).await {
+                Ok(log) => *store = Some(RoomStore::Archive(Box::new(log))),
+                Err(e) => {
+                    eprintln!("archive of room {} unavailable, it stays locked: {e:#}", self.id);
+                    self.session.lock().unwrap().failed = true;
+                }
+            }
+        }
+        self.session.lock().unwrap().sync(store, ready);
+    }
+
+    pub(crate) async fn open_archive_log(&self, root: &MessageStoreRoot) {
+        if !self.archive {
+            return;
+        }
+        let _ = self.archive_root.set(root.clone());
+        let Ok(mut store) = self.store.try_lock() else { return };
+        self.ensure_archive_log(&mut store).await;
+    }
+
+    pub(crate) async fn lock_archive(&self) -> Result<()> {
+        if !self.archive {
+            anyhow::bail!("room {} is not an archive room", self.id);
+        }
+        let mut store = self.store.lock().await;
+        let mut cache = self.cache.lock().await;
+        match store.as_mut() {
+            Some(RoomStore::Archive(log)) => {
+                archive_store::lock(log, &mut cache);
+            }
+            _ => cache.clear(),
+        }
+        let ready = self.archive_keys_ready();
+        self.session.lock().unwrap().relock(&store, ready);
+        Ok(())
+    }
+
+    pub(crate) async fn remove_archive(&self) {
+        let mut store = self.store.lock().await;
+        *store = Some(RoomStore::Removed);
+        self.cache.lock().await.clear();
+        self.session.lock().unwrap().relock(&store, true);
+    }
+
+    pub(crate) async fn unlock_headers(&self) -> Option<(Vec<Header>, u64)> {
+        let mut store = self.store.lock().await;
+        self.ensure_archive_log(&mut store).await;
+        match store.as_ref() {
+            Some(RoomStore::Archive(log)) if log.locked() => Some((log.locked_headers(crate::archive::UNLOCK_SEGMENTS), log.generation())),
+            _ => None,
+        }
+    }
+
+    pub(crate) async fn fill_unlock(&self, keys: Vec<(Uuid, Zeroizing<[u8; 32]>)>, generation: u64) -> Result<bool> {
+        let mut store = self.store.lock().await;
+        let Some(RoomStore::Archive(log)) = store.as_mut() else { return Ok(false) };
+        if log.generation() != generation || !log.locked() {
+            return Ok(false);
+        }
+        let history = log.reseal(keys).await?;
+        let mut cache = self.cache.lock().await;
+        let mut merged: Vec<MessageView> = history;
+        let known: std::collections::HashSet<Uuid> = merged.iter().map(|message| message.id).collect();
+        merged.extend(cache.drain(..).filter(|message| !known.contains(&message.id)));
+        merged.sort_by_key(|message| (message.message.sent_at, message.id));
+        *cache = merged;
+        let ready = self.archive_keys_ready();
+        self.session.lock().unwrap().relock(&store, ready);
+        Ok(true)
+    }
+
+    async fn deliver_archive(&self, message: MessageView, events: &broadcast::Sender<AppEvent>, space_id: Uuid) -> bool {
+        let mut store = self.store.lock().await;
+        if matches!(*store, Some(RoomStore::Removed)) {
+            return false;
+        }
+        self.session.lock().unwrap().live.insert(message.id, message.message.author.clone());
+        self.ensure_archive_log(&mut store).await;
+        let mut cache = self.cache.lock().await;
+        let shown = match store.as_mut() {
+            Some(RoomStore::Archive(log)) => match archive_store::deliver(log, &mut cache, &message).await {
+                Delivered::Shown => true,
+                Delivered::Hidden => return true,
+                Delivered::Known => return false,
+            },
+            _ if self.archive_locked() => {
+                eprintln!("dropping message {} of a locked archive without an open log", message.id);
+                return true;
+            }
+            _ if cache.iter().any(|known| known.id == message.id) => false,
+            _ => {
+                cache.push(message.clone());
+                true
+            }
+        };
+        if shown {
+            let _ = events.send(AppEvent::NewMessage { space_id, room_id: self.id, message });
+        }
+        false
+    }
+
     /// return the sealed component if there is None
     /// then youre a blind relay
     fn sealed(&self) -> Result<&Sealed> {
@@ -152,7 +335,10 @@ impl Room {
         author: AuthorId,
         content: MessageContent
     ) -> Result<()> {
-        let sealed = self.sealed()?;
+        if self.archive {
+            self.ensure_archive_log(&mut *self.store.lock().await).await;
+        }
+        let sealed = self.writable()?;
 
         let sent_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -160,6 +346,9 @@ impl Room {
             .as_millis() as u64;
 
         if let Some(group) = &self.group {
+            if self.archive {
+                return group.send_archive_chat(self.id, content, sent_at).await;
+            }
             return group.send_chat(self.id, content, sent_at).await;
         }
 
@@ -196,7 +385,10 @@ impl Room {
         author: AuthorId,
         data: &[u8],
     ) -> Result<String> {
-        let sealed = self.sealed()?;
+        if self.archive {
+            self.ensure_archive_log(&mut *self.store.lock().await).await;
+        }
+        let sealed = self.writable()?;
 
         let media_key = format!("{MEDIA_PREFIX}{}", Uuid::new_v4());
         if self.group.is_some() {
@@ -305,6 +497,12 @@ impl Room {
         let Some(sealed) = &self.sealed else {
             return self.watch_relay_activity(events, label, space_id).await.map(Some);
         };
+        if self.archive {
+            if let Some(root) = store {
+                self.open_archive_log(&root).await;
+            }
+            return Ok(None);
+        }
 
         self.cache.lock().await.clear();
 
@@ -317,7 +515,7 @@ impl Room {
                     for message in stored {
                         let _ = events.send(AppEvent::NewMessage { space_id, room_id, message });
                     }
-                    *self.store.lock().await = Some(store);
+                    *self.store.lock().await = Some(RoomStore::Plain(store));
                 }
                 Err(e) => eprintln!("message store of room {room_id} unavailable: {e:#}"),
             }
@@ -345,24 +543,29 @@ impl Room {
         Ok(Some(handle))
     }
 
-    pub(crate) async fn deliver(&self, message: MessageView, events: &broadcast::Sender<AppEvent>, space_id: Uuid) {
+    pub(crate) async fn deliver(&self, message: MessageView, events: &broadcast::Sender<AppEvent>, space_id: Uuid) -> bool {
+        if self.archive {
+            return self.deliver_archive(message, events, space_id).await;
+        }
         {
             let mut store = self.store.lock().await;
             match store.as_mut() {
-                Some(store) => match store.append(&message).await {
-                    Ok(false) => return,
+                Some(RoomStore::Plain(store)) => match store.append(&message).await {
+                    Ok(false) => return false,
                     Ok(true) => {}
                     Err(e) => eprintln!("failed to store message {}: {e:#}", message.id),
                 },
-                None => {
+                Some(RoomStore::Removed) => return false,
+                Some(RoomStore::Archive(_)) | None => {
                     if self.cache.lock().await.iter().any(|known| known.id == message.id) {
-                        return;
+                        return false;
                     }
                 }
             }
         }
         self.cache.lock().await.push(message.clone());
         let _ = events.send(AppEvent::NewMessage { space_id, room_id: self.id, message });
+        false
     }
 
     /// Blind relay: emits `RelayActivity` for each new message entry another
@@ -390,3 +593,6 @@ impl Room {
         .await
     }
 }
+
+#[cfg(test)]
+mod tests;

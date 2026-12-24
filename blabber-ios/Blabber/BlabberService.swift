@@ -22,6 +22,10 @@ final class BlabberService: ObservableObject {
     @Published var spaces: [SpaceInfoFfi] = []
     @Published var brokenSpaces: [BrokenSpaceFfi] = []
     @Published var joinRequestsBySpace: [String: [JoinRequestFfi]] = [:]
+    @Published var archivesByRoom: [String: ArchiveViewFfi] = [:]
+    @Published var unlockRequestsBySpace: [String: [UnlockRequestFfi]] = [:]
+    @Published var removableArchivesBySpace: [String: [RoomInfoFfi]] = [:]
+    @Published var removedRoom: RemovedRoom?
     @Published var roomsBySpace: [String: [RoomInfoFfi]] = [:]
     @Published var channelsBySpace: [String: [RoomInfoFfi]] = [:]
     @Published var membersBySpace: [String: [MemberViewFfi]] = [:]
@@ -182,7 +186,9 @@ final class BlabberService: ObservableObject {
     }
 
     private func resetState() {
-        spaces = []; brokenSpaces = []; joinRequestsBySpace = [:]; joinRequestLoads = [:]; joinRequestEpoch += 1
+        spaces = []; brokenSpaces = []; joinRequestsBySpace = [:]; loads = [:]; sessionEpoch += 1
+        archivesByRoom = [:]; unlockRequestsBySpace = [:]; removableArchivesBySpace = [:]; removedRoom = nil
+        archiveGenerations = [:]; liveDuringLoad = [:]; nextCollector = 0; ownRemovals = []
         roomsBySpace = [:]; channelsBySpace = [:]; membersBySpace = [:]
         messagesByRoom = [:]; unreadRoomIds = []; participantsByRoom = [:]
         call = nil; online = false; eventQueue = nil; displayName = ""
@@ -309,7 +315,14 @@ final class BlabberService: ObservableObject {
         call = snap.call
         unreadRoomIds = Set(snap.unread)
         online = snap.online
+        archivesByRoom = snap.spaces.reduce(into: [:]) { acc, s in
+            for (roomId, view) in s.archives { acc[roomId] = view }
+        }
         for space in spaces where isAdmin(space.id) { Task { await loadJoinRequests(spaceId: space.id) } }
+        for space in snap.spaces {
+            if !space.archives.isEmpty { Task { await loadUnlockRequests(spaceId: space.id) } }
+            Task { await loadRemovableArchives(spaceId: space.id) }
+        }
     }
 
     // MARK: - Event dispatch (mirrors app.ts dispatch)
@@ -329,6 +342,10 @@ final class BlabberService: ObservableObject {
     private func dispatch(_ event: AppEventFfi) {
         switch event {
         case .newMessage(_, let roomId, let message):
+            if var collectors = liveDuringLoad[roomId] {
+                for key in collectors.keys { collectors[key]?.append(message) }
+                liveDuringLoad[roomId] = collectors
+            }
             var list = messagesByRoom[roomId] ?? []
             if !list.contains(where: { $0.id == message.id }) {
                 list.append(message)
@@ -364,6 +381,14 @@ final class BlabberService: ObservableObject {
             Task { await loadJoinRequests(spaceId: spaceId) }
         case .spaceRemoved(let spaceId):
             removeSpace(spaceId)
+        case .archiveChanged(let spaceId, let roomId, let archive):
+            handleArchiveChanged(spaceId: spaceId, roomId: roomId, archive: archive)
+        case .unlockRequestsChanged(let spaceId):
+            Task { await loadUnlockRequests(spaceId: spaceId) }
+        case .roomRemoved(let spaceId, let roomId):
+            handleRoomRemoved(spaceId: spaceId, roomId: roomId, notice: !ownRemovals.contains(roomId))
+        case .archiveRoomsChanged(let spaceId):
+            Task { await loadRemovableArchives(spaceId: spaceId) }
         case .soundEffect:
             break // handled in `handle`
         case .callStateChanged(let newCall):
@@ -381,6 +406,51 @@ final class BlabberService: ObservableObject {
         }
     }
 
+    private func handleArchiveChanged(spaceId: String, roomId: String, archive: ArchiveViewFfi) {
+        archiveGenerations[roomId, default: 0] += 1
+        archivesByRoom[roomId] = archive
+        switch archive.status {
+        case .locked:
+            messagesByRoom[roomId] = []
+            Task { await reloadArchiveMessages(spaceId: spaceId, roomId: roomId) }
+        case .unlocked:
+            Task { await reloadArchiveMessages(spaceId: spaceId, roomId: roomId) }
+        case .settingUp, .failed, .unlocking:
+            break
+        }
+        Task { await loadUnlockRequests(spaceId: spaceId) }
+    }
+
+    private func reloadArchiveMessages(spaceId: String, roomId: String) async {
+        let epoch = sessionEpoch
+        let generation = archiveGenerations[roomId] ?? 0
+        let token = nextCollector
+        nextCollector += 1
+        liveDuringLoad[roomId, default: [:]][token] = []
+        let msgs = try? await run { [client] in try client.listMessages(spaceId: spaceId, roomId: roomId) }
+        let seen = liveDuringLoad[roomId]?[token] ?? []
+        liveDuringLoad[roomId]?[token] = nil
+        if liveDuringLoad[roomId]?.isEmpty == true { liveDuringLoad[roomId] = nil }
+        guard let msgs, epoch == sessionEpoch, archiveGenerations[roomId] == generation,
+              archivesByRoom[roomId] != nil else { return }
+        var merged = Dictionary(msgs.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        for m in seen { merged[m.id] = m }
+        messagesByRoom[roomId] = merged.values.sorted { ($0.sentAt, $0.id) < ($1.sentAt, $1.id) }
+    }
+
+    private func handleRoomRemoved(spaceId: String, roomId: String, notice: Bool) {
+        let listed = rooms(spaceId).contains { $0.id == roomId }
+        if listed { roomsBySpace[spaceId]?.removeAll { $0.id == roomId } }
+        archiveGenerations[roomId, default: 0] += 1
+        messagesByRoom[roomId] = nil
+        archivesByRoom[roomId] = nil
+        unreadRoomIds.remove(roomId)
+        unlockRequestsBySpace[spaceId]?.removeAll { $0.roomId == roomId }
+        if listed {
+            removedRoom = RemovedRoom(spaceId: spaceId, roomId: roomId, open: activeRoomId == roomId, notice: notice)
+        }
+    }
+
     private func replaceOrAddSpace(_ info: SpaceInfoFfi) {
         if let i = spaces.firstIndex(where: { $0.id == info.id }) { spaces[i] = info }
         else { spaces.append(info) }
@@ -390,7 +460,11 @@ final class BlabberService: ObservableObject {
     private func removeSpace(_ spaceId: String) {
         spaces.removeAll { $0.id == spaceId }
         joinRequestsBySpace[spaceId] = nil
-        for room in roomsBySpace[spaceId] ?? [] { messagesByRoom[room.id] = nil; unreadRoomIds.remove(room.id) }
+        unlockRequestsBySpace[spaceId] = nil
+        removableArchivesBySpace[spaceId] = nil
+        for room in roomsBySpace[spaceId] ?? [] {
+            messagesByRoom[room.id] = nil; unreadRoomIds.remove(room.id); archivesByRoom[room.id] = nil
+        }
         for ch in channelsBySpace[spaceId] ?? [] { participantsByRoom[ch.id] = nil }
         roomsBySpace[spaceId] = nil; channelsBySpace[spaceId] = nil; membersBySpace[spaceId] = nil
     }
@@ -419,22 +493,84 @@ final class BlabberService: ObservableObject {
         spaces.first { $0.id == spaceId }?.admin == authorId
     }
 
-    private var joinRequestLoads: [String: Bool] = [:]
-    private var joinRequestEpoch = 0
+    private var loads: [String: Bool] = [:]
+    private var sessionEpoch = 0
+    private var archiveGenerations: [String: Int] = [:]
+    private var liveDuringLoad: [String: [Int: [MessageViewFfi]]] = [:]
+    private var nextCollector = 0
+    private var ownRemovals: Set<String> = []
+
+    private func coalesced(_ key: String, _ load: (Int) async -> Void) async {
+        if loads[key] != nil { loads[key] = true; return }
+        let epoch = sessionEpoch
+        repeat {
+            loads[key] = false
+            await load(epoch)
+            guard epoch == sessionEpoch else { return }
+        } while loads[key] == true
+        loads[key] = nil
+    }
 
     func loadJoinRequests(spaceId: String) async {
         guard isAdmin(spaceId) else { return }
-        if joinRequestLoads[spaceId] != nil { joinRequestLoads[spaceId] = true; return }
-        let epoch = joinRequestEpoch
-        repeat {
-            joinRequestLoads[spaceId] = false
+        await coalesced("join requests of \(spaceId)") { epoch in
             let requests = try? await run({ [client] in try client.joinRequests(spaceId: spaceId) })
-            guard epoch == joinRequestEpoch else { return }
-            if let requests, spaces.contains(where: { $0.id == spaceId }) {
+            if let requests, epoch == sessionEpoch, spaces.contains(where: { $0.id == spaceId }) {
                 joinRequestsBySpace[spaceId] = requests
             }
-        } while joinRequestLoads[spaceId] == true
-        joinRequestLoads[spaceId] = nil
+        }
+    }
+
+    func loadUnlockRequests(spaceId: String) async {
+        await coalesced("unlock requests of \(spaceId)") { epoch in
+            let requests = try? await run({ [client] in try client.unlockRequests(spaceId: spaceId) })
+            if let requests, epoch == sessionEpoch, spaces.contains(where: { $0.id == spaceId }) {
+                unlockRequestsBySpace[spaceId] = requests
+            }
+        }
+    }
+
+    func loadRemovableArchives(spaceId: String) async {
+        await coalesced("private rooms of \(spaceId)") { epoch in
+            let rooms = try? await run({ [client] in try client.archiveRooms(spaceId: spaceId) })
+            if let rooms, epoch == sessionEpoch, spaces.contains(where: { $0.id == spaceId }) {
+                removableArchivesBySpace[spaceId] = rooms
+            }
+        }
+    }
+
+    func createArchiveRoom(spaceId: String, name: String, k: UInt8, shareholders: [String]) async throws -> RoomInfoFfi? {
+        let room = try await run { [client] in
+            try client.createArchiveRoom(spaceId: spaceId, name: name, k: k, shareholders: shareholders)
+        }
+        if let room { addRoom(&roomsBySpace, spaceId, room.id, room.name) }
+        return room
+    }
+
+    func lockArchive(spaceId: String, roomId: String) async throws {
+        try await run { [client] in try client.lockArchive(spaceId: spaceId, roomId: roomId) }
+    }
+
+    func requestUnlock(spaceId: String, roomId: String) async throws {
+        _ = try await run { [client] in try client.requestUnlock(spaceId: spaceId, roomId: roomId) }
+    }
+
+    func shareUnlock(spaceId: String, requests: [String]) async throws {
+        let answered = Set(try await run { [client] in try client.shareUnlock(spaceId: spaceId, requests: requests) })
+        unlockRequestsBySpace[spaceId]?.removeAll { answered.contains($0.request) }
+        if answered.count < requests.count { await loadUnlockRequests(spaceId: spaceId) }
+    }
+
+    func removeArchiveRoom(spaceId: String, roomId: String) async throws {
+        ownRemovals.insert(roomId)
+        do {
+            try await run { [client] in try client.removeArchiveRoom(spaceId: spaceId, roomId: roomId) }
+        } catch {
+            ownRemovals.remove(roomId)
+            throw error
+        }
+        removableArchivesBySpace[spaceId]?.removeAll { $0.id == roomId }
+        handleRoomRemoved(spaceId: spaceId, roomId: roomId, notice: false)
     }
 
     func admit(spaceId: String, request: JoinRequestFfi) async throws {
@@ -508,6 +644,7 @@ final class BlabberService: ObservableObject {
     }
 
     func loadMessages(spaceId: String, roomId: String) async {
+        if archivesByRoom[roomId] != nil { return await reloadArchiveMessages(spaceId: spaceId, roomId: roomId) }
         do {
             let msgs = try await run { [client] in try client.listMessages(spaceId: spaceId, roomId: roomId) }
             var merged = Dictionary(uniqueKeysWithValues: (messagesByRoom[roomId] ?? []).map { ($0.id, $0) })
@@ -535,6 +672,11 @@ final class BlabberService: ObservableObject {
 
     func getMedia(spaceId: String, roomId: String, mediaKey: String) async -> Data? {
         try? await run { [client] in try client.getMedia(spaceId: spaceId, roomId: roomId, mediaKey: mediaKey) }
+    }
+
+    func leaveActiveRoom(_ roomId: String) async {
+        guard activeRoomId == roomId else { return }
+        await setActiveRoom(spaceId: nil, roomId: nil)
     }
 
     func setActiveRoom(spaceId: String?, roomId: String?) async {
@@ -609,6 +751,7 @@ final class BlabberService: ObservableObject {
     func members(_ spaceId: String) -> [MemberViewFfi] { membersBySpace[spaceId] ?? [] }
     func messages(_ roomId: String) -> [MessageViewFfi] { messagesByRoom[roomId] ?? [] }
     func isUnread(_ roomId: String) -> Bool { unreadRoomIds.contains(roomId) }
+    func hasArchives(_ spaceId: String) -> Bool { rooms(spaceId).contains { archivesByRoom[$0.id] != nil } }
     func spaceName(_ spaceId: String) -> String { spaces.first { $0.id == spaceId }?.name ?? "" }
 
     func member(spaceId: String, authorId: String) -> MemberViewFfi? {
@@ -679,4 +822,7 @@ extension SpaceInfoFfi: Identifiable {}
 extension BrokenSpaceFfi: Identifiable {}
 extension JoinRequestFfi: Identifiable { public var id: String { device } }
 extension RoomInfoFfi: Identifiable {}
+extension UnlockRequestFfi: Identifiable { public var id: String { request } }
+
+struct RemovedRoom: Equatable { let spaceId: String; let roomId: String; let open: Bool; let notice: Bool }
 extension MessageViewFfi: Identifiable {}

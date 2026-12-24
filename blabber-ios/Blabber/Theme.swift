@@ -37,6 +37,7 @@ enum Theme {
     static let titleAudio    = Color(hex: 0xDBD18E)
     static let titleSound    = Color(hex: 0xDBA097)
     static let titleIdentity = Color(hex: 0xA197DB)
+    static let titleAdmin    = Color(hex: 0xE3BE5B)
     static let title         = Color(hex: 0xC6DB97)
     static let titleName     = Color(hex: 0x97D2DB)
     static let titleYou      = Color(hex: 0xC6DB97)

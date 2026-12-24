@@ -34,6 +34,10 @@ mod message_store;
 mod group_space;
 #[allow(dead_code)]
 mod fs_group;
+#[allow(dead_code)]
+mod threshold;
+mod archive;
+mod archive_store;
 pub mod sound_effects;
 
 pub use identity::Identity;

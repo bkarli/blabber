@@ -19,6 +19,9 @@ struct HomeView: View {
     @State private var showSettings = false
     @State private var showJoinRequests = false
     @State private var showAddRelay = false
+    @State private var showUnlockRequests = false
+    @State private var showPrivateRooms = false
+    @State private var showAdmin = false
     @State private var brokenSpaceId: String?
 
     private var currentSpace: SpaceInfoFfi? {
@@ -56,9 +59,19 @@ struct HomeView: View {
         }
         .pxDialog(isPresented: $showCreateRoom, title: "Create a room") {
             if let space = currentSpace {
-                CreateNamedForm(label: "Room name", placeholder: "general", button: "Create Room") { name in
-                    _ = try await service.createRoom(spaceId: space.id, name: name)
-                    showCreateRoom = false
+                if service.isEncrypted(space.id) {
+                    CreateRoomForm(spaceId: space.id) { room in
+                        showCreateRoom = false
+                        if let room {
+                            activeRoomBySpace[space.id] = room.id
+                            path.append(RouteRoom(spaceId: space.id, roomId: room.id, name: room.name))
+                        }
+                    }
+                } else {
+                    CreateNamedForm(label: "Room name", placeholder: "general", button: "Create Room") { name in
+                        _ = try await service.createRoom(spaceId: space.id, name: name)
+                        showCreateRoom = false
+                    }
                 }
             }
         }
@@ -85,6 +98,28 @@ struct HomeView: View {
                 AddRelayForm(spaceId: space.id)
             }
         }
+        .pxDialog(isPresented: $showUnlockRequests, title: "Unlock requests") {
+            if let space = currentSpace {
+                UnlockRequestsForm(spaceId: space.id)
+            }
+        }
+        .pxDialog(isPresented: $showAdmin, title: "Admin") {
+            if let space = currentSpace {
+                AdminPanelForm(spaceId: space.id) { action in
+                    showAdmin = false
+                    switch action {
+                    case .requests: showJoinRequests = true
+                    case .relay: showAddRelay = true
+                    case .privateRooms: showPrivateRooms = true
+                    }
+                }
+            }
+        }
+        .pxDialog(isPresented: $showPrivateRooms, title: "Private rooms") {
+            if let space = currentSpace {
+                PrivateRoomsForm(spaceId: space.id) { showPrivateRooms = false }
+            }
+        }
         .pxDialog(isPresented: brokenBinding, title: "\"\(brokenSpace?.name ?? "This space")\" can't be opened") {
             if let broken = brokenSpace {
                 BrokenSpaceForm(broken: broken) { brokenSpaceId = nil }
@@ -106,8 +141,8 @@ struct HomeView: View {
         VStack(spacing: 0) {
             if let space = currentSpace {
                 RoomColumnHeader(space: space, leave: { showLeave = true },
-                                 openRequests: { showJoinRequests = true },
-                                 addRelay: { showAddRelay = true })
+                                 openAdmin: { showAdmin = true },
+                                 openUnlockRequests: { showUnlockRequests = true })
                 PxLine()
                 if service.isPending(space.id) {
                     PendingView()
@@ -186,8 +221,8 @@ private struct RoomColumnHeader: View {
     @EnvironmentObject var service: BlabberService
     let space: SpaceInfoFfi
     let leave: () -> Void
-    let openRequests: () -> Void
-    let addRelay: () -> Void
+    let openAdmin: () -> Void
+    let openUnlockRequests: () -> Void
 
     @State private var copied = false
     @State private var relayCopied = false
@@ -207,18 +242,11 @@ private struct RoomColumnHeader: View {
                 .padding(.leading, encrypted ? 6 : 14)
             Spacer(minLength: 8)
             if admin {
-                let count = service.joinRequestsBySpace[space.id]?.count ?? 0
-                ZStack(alignment: .topTrailing) {
-                    headerButton("user-plus", color: count > 0 ? Theme.primary : Theme.foreground, action: openRequests)
-                    if count > 0 {
-                        Text("\(count)")
-                            .font(Theme.font(11, bold: true))
-                            .foregroundStyle(Theme.primaryFg)
-                            .padding(.horizontal, 4)
-                            .background(Theme.primary)
-                            .offset(x: -4, y: 4)
-                    }
-                }
+                countButton("crown", color: Theme.titleAdmin,
+                            count: service.joinRequestsBySpace[space.id]?.count ?? 0, action: openAdmin)
+            }
+            if service.hasArchives(space.id) {
+                countButton("key", count: service.unlockRequestsBySpace[space.id]?.count ?? 0, action: openUnlockRequests)
             }
             headerButton(copied ? "check" : "share-2", color: copied ? Theme.primary : Theme.foreground) {
                 Task { await copyInvite(relay: false) }
@@ -227,13 +255,25 @@ private struct RoomColumnHeader: View {
                 headerButton(relayCopied ? "check" : "server", color: relayCopied ? Theme.primary : Theme.foreground) {
                     Task { await copyInvite(relay: true) }
                 }
-            } else if admin {
-                headerButton("server", color: Theme.foreground, action: addRelay)
             }
             headerButton("log-out", color: Theme.foreground, action: leave)
         }
         .padding(.trailing, 2)
         .frame(height: 60)
+    }
+
+    private func countButton(_ icon: String, color: Color? = nil, count: Int, action: @escaping () -> Void) -> some View {
+        ZStack(alignment: .topTrailing) {
+            headerButton(icon, color: color ?? (count > 0 ? Theme.primary : Theme.foreground), action: action)
+            if count > 0 {
+                Text("\(count)")
+                    .font(Theme.font(11, bold: true))
+                    .foregroundStyle(Theme.primaryFg)
+                    .padding(.horizontal, 4)
+                    .background(Theme.primary)
+                    .offset(x: -4, y: 4)
+            }
+        }
     }
 
     /// 27pt icon in a 44pt-wide tap target (icons sit 44pt apart in the mockup).
@@ -271,7 +311,8 @@ private struct RoomList: View {
                 VStack(spacing: 2) {
                     ForEach(rooms) { room in
                         Button { open(room) } label: {
-                            row(icon: "hash", name: room.name, active: room.id == activeRoomId,
+                            row(icon: service.archivesByRoom[room.id] == nil ? "hash" : "lock", name: room.name,
+                                active: room.id == activeRoomId,
                                 unread: service.isUnread(room.id))
                         }
                         .buttonStyle(RowStyle(selected: room.id == activeRoomId))
@@ -364,6 +405,50 @@ private struct RoomList: View {
             .foregroundStyle(Theme.mutedFg)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
+    }
+}
+
+enum AdminAction { case requests, relay, privateRooms }
+
+private struct AdminPanelForm: View {
+    @EnvironmentObject var service: BlabberService
+    let spaceId: String
+    let pick: (AdminAction) -> Void
+
+    var body: some View {
+        let requests = service.joinRequestsBySpace[spaceId]?.count ?? 0
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Only you can do these as the space's admin.")
+                .font(Theme.font(14))
+                .foregroundStyle(Theme.mutedFg)
+            VStack(spacing: 2) {
+                Button { pick(.requests) } label: {
+                    item("user-plus", "Join requests", color: requests > 0 ? Theme.primary : Theme.foreground,
+                         count: requests)
+                }
+                .buttonStyle(RowStyle())
+                Button { pick(.relay) } label: { item("server", "Add root node", color: Theme.foreground) }
+                    .buttonStyle(RowStyle())
+                if !(service.removableArchivesBySpace[spaceId] ?? []).isEmpty {
+                    Button { pick(.privateRooms) } label: {
+                        item("trash-2", "Remove private rooms", color: Theme.destructive)
+                    }
+                    .buttonStyle(RowStyle())
+                }
+            }
+        }
+    }
+
+    private func item(_ icon: String, _ title: String, color: Color, count: Int = 0) -> some View {
+        HStack(spacing: 8) {
+            PxIcon(icon, scale: 2.0 / 3.0, color: color)
+            Text(title).font(Theme.font(16)).foregroundStyle(color).lineLimit(1)
+            Spacer(minLength: 0)
+            if count > 0 {
+                Text("\(count)").font(Theme.font(14, bold: true)).foregroundStyle(color)
+            }
+        }
+        .padding(.vertical, 8)
     }
 }
 
@@ -641,26 +726,19 @@ private struct JoinRequestsForm: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(requests) { request in
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(request.displayName)
-                                    .font(Theme.font(16))
-                                    .foregroundStyle(Theme.titleName)
-                                    .lineLimit(1)
-                                Text(request.endpointId)
-                                    .font(.system(size: 11, design: .monospaced))
+                        RequestRow(name: request.displayName, label: "Admit", busyLabel: "Admitting...",
+                                   busy: admitting == request.device, isEnabled: admitting == nil,
+                                   act: { admit(request) }) {
+                            Text(request.endpointId)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(Theme.mutedFg)
+                                .lineLimit(2)
+                                .textSelection(.enabled)
+                            if request.knownIdentity {
+                                Text("Another device of a current member")
+                                    .font(Theme.font(12))
                                     .foregroundStyle(Theme.mutedFg)
-                                    .lineLimit(2)
-                                    .textSelection(.enabled)
-                                if request.knownIdentity {
-                                    Text("Another device of a current member")
-                                        .font(Theme.font(12))
-                                        .foregroundStyle(Theme.mutedFg)
-                                }
                             }
-                            Spacer(minLength: 0)
-                            PxButton(admitting == request.device ? "Admitting..." : "Admit", fill: false,
-                                     isEnabled: admitting == nil) { admit(request) }
                         }
                     }
                     if requests.isEmpty {
@@ -689,6 +767,345 @@ private struct JoinRequestsForm: View {
     }
 }
 
+private struct RequestRow<Details: View>: View {
+    let name: String
+    let label: String
+    let busyLabel: String
+    let busy: Bool
+    let isEnabled: Bool
+    let act: () -> Void
+    @ViewBuilder let details: () -> Details
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(Theme.font(16))
+                    .foregroundStyle(Theme.titleName)
+                    .lineLimit(1)
+                details()
+            }
+            Spacer(minLength: 0)
+            PxButton(busy ? busyLabel : label, fill: false, isEnabled: isEnabled, action: act)
+        }
+    }
+}
+
+struct CreateRoomForm: View {
+    @EnvironmentObject var service: BlabberService
+    let spaceId: String
+    let done: (RoomInfoFfi?) -> Void
+
+    private static let maxShareholders = 16
+
+    @State private var name = ""
+    @State private var isPrivate = false
+    @State private var picked: [String] = []
+    @State private var k = 1
+    @State private var kEdited = false
+    @State private var error: String?
+    @State private var busy = false
+
+    private var myDevice: String? { service.spaces.first { $0.id == spaceId }?.device }
+    private var candidates: [MemberViewFfi] { service.members(spaceId).filter { !$0.isRelay } }
+    private var n: Int { picked.count }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                PxLabel("Room name")
+                PxTextField(placeholder: "general", text: $name, submitLabel: .go, onSubmit: submit)
+            }
+            Button { setPrivate(!isPrivate) } label: {
+                HStack {
+                    PxLabel("Private room")
+                    Spacer()
+                    PxIcon(isPrivate ? "check" : "square", scale: 2.0 / 3.0)
+                        .frame(width: 26, height: 26)
+                        .pxFrame("text")
+                }
+            }
+            .buttonStyle(.plain)
+            if isPrivate { privateOptions }
+            if let error {
+                Text(error).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+            }
+            PxButton(busy ? "Creating..." : "Create Room", isEnabled: !busy, action: submit)
+        }
+    }
+
+    @ViewBuilder
+    private var privateOptions: some View {
+        HStack {
+            PxLabel("Who can access the room?")
+            Spacer()
+            Text("\(n) selected").font(Theme.font(13)).foregroundStyle(Theme.mutedFg)
+        }
+        ScrollView {
+            VStack(spacing: 2) {
+                ForEach(candidates, id: \.authorId) { member in
+                    let on = picked.contains(member.authorId)
+                    Button { toggle(member.authorId) } label: {
+                        HStack(spacing: 8) {
+                            PxIcon(on ? "check" : "square", scale: 2.0 / 3.0)
+                            Text(member.displayName).font(Theme.font(15)).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(String(member.authorId.prefix(8)))
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(Theme.mutedFg)
+                        }
+                    }
+                    .buttonStyle(RowStyle(selected: on))
+                    .disabled(!on && n >= Self.maxShareholders)
+                }
+            }
+        }
+        .frame(maxHeight: 200)
+        if n > 0 { reopenOptions }
+        if let myDevice, !picked.contains(myDevice) {
+            Text("You will not be able to read this room.").font(Theme.font(13)).foregroundStyle(Theme.destructive)
+        }
+    }
+
+    @ViewBuilder
+    private var reopenOptions: some View {
+        HStack(spacing: 8) {
+            PxLabel("Needed to reopen")
+            Spacer()
+            PxIconButton(icon: "minus") { step(-1) }
+                .frame(width: 44, height: 44)
+                .disabled(k <= 1)
+            Text("\(k) of \(n)").font(Theme.font(15)).frame(minWidth: 48)
+            PxIconButton(icon: "plus") { step(1) }
+                .frame(width: 44, height: 44)
+                .disabled(k >= n)
+        }
+        Text("Only the chosen devices can read the room. Other devices of the same people can't and no further devices can be added. Its history reopens after a restart only when \(k) of them confirm. If too many of these devices are lost or deny, the history is gone.")
+            .font(Theme.font(13))
+            .foregroundStyle(Theme.mutedFg)
+        if k == 1 {
+            Text("Any one of them can reopen the history alone because k = 1.").font(Theme.font(13)).foregroundStyle(Theme.mutedFg)
+        }
+    }
+
+    private func setPrivate(_ on: Bool) {
+        isPrivate = on
+        picked = on ? (myDevice.map { [$0] } ?? []) : []
+        kEdited = false
+        k = picked.count / 2 + 1
+    }
+
+    private func toggle(_ device: String) {
+        if picked.contains(device) { picked.removeAll { $0 == device } } else { picked.append(device) }
+        k = kEdited ? min(max(k, 1), max(n, 1)) : n / 2 + 1
+    }
+
+    private func step(_ delta: Int) {
+        kEdited = true
+        k = min(max(k + delta, 1), max(n, 1))
+    }
+
+    private func submit() {
+        guard !busy else { return }
+        error = nil
+        let value = name.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty else { error = "Enter a name."; return }
+        if isPrivate && picked.isEmpty { error = "Pick at least one device."; return }
+        busy = true
+        Task {
+            do {
+                if isPrivate {
+                    done(try await service.createArchiveRoom(spaceId: spaceId, name: value, k: UInt8(k), shareholders: picked))
+                } else {
+                    _ = try await service.createRoom(spaceId: spaceId, name: value)
+                    done(nil)
+                }
+            } catch {
+                self.error = error.blabberMessage
+            }
+            busy = false
+        }
+    }
+}
+
+struct PrivateRoomsForm: View {
+    @EnvironmentObject var service: BlabberService
+    let spaceId: String
+    let roomId: String?
+    let close: () -> Void
+
+    @State private var confirming: String?
+    @State private var removing = false
+    @State private var error: String?
+
+    init(spaceId: String, roomId: String? = nil, close: @escaping () -> Void) {
+        self.spaceId = spaceId
+        self.roomId = roomId
+        self.close = close
+        _confirming = State(initialValue: roomId)
+    }
+
+    private var rooms: [RoomInfoFfi] { service.removableArchivesBySpace[spaceId] ?? [] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let confirming {
+                Text("Every device deletes this room and its history. This can't be undone.")
+                    .font(Theme.font(15))
+                    .foregroundStyle(Theme.mutedFg)
+                Text(name(of: confirming)).font(Theme.font(16)).foregroundStyle(Theme.titleName)
+                HStack(spacing: 8) {
+                    PxButton("Cancel", isEnabled: !removing) {
+                        error = nil
+                        if roomId != nil { close() } else { self.confirming = nil }
+                    }
+                    PxButton(frame: "button", isEnabled: !removing) { remove(confirming) } label: {
+                        Text(removing ? "Removing..." : "Remove").foregroundStyle(Theme.destructive)
+                    }
+                }
+            } else {
+                Text("Removing a private room deletes it and its history on every device.")
+                    .font(Theme.font(14))
+                    .foregroundStyle(Theme.mutedFg)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(rooms) { room in
+                            HStack(spacing: 8) {
+                                PxIcon("lock", color: Theme.mutedFg)
+                                Text(room.name).font(Theme.font(16)).foregroundStyle(Theme.titleName).lineLimit(1)
+                                Spacer(minLength: 0)
+                                PxButton(frame: "button", fill: false) { confirming = room.id } label: {
+                                    Text("Remove").foregroundStyle(Theme.destructive)
+                                }
+                            }
+                        }
+                        if rooms.isEmpty {
+                            Text("No private rooms.").font(Theme.font(14)).foregroundStyle(Theme.mutedFg)
+                        }
+                    }
+                }
+                .frame(maxHeight: 320)
+            }
+            if let error {
+                Text(error).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+            }
+        }
+    }
+
+    private func name(of id: String) -> String {
+        rooms.first { $0.id == id }?.name ?? service.rooms(spaceId).first { $0.id == id }?.name ?? ""
+    }
+
+    private func remove(_ id: String) {
+        guard !removing else { return }
+        error = nil
+        removing = true
+        Task {
+            do {
+                try await service.removeArchiveRoom(spaceId: spaceId, roomId: id)
+                confirming = nil
+                if roomId != nil || rooms.isEmpty { close() }
+            } catch {
+                self.error = error.blabberMessage
+            }
+            removing = false
+        }
+    }
+}
+
+private struct UnlockRequestsForm: View {
+    @EnvironmentObject var service: BlabberService
+    let spaceId: String
+
+    @State private var sending: String?
+    @State private var collapsed: Set<String> = []
+    @State private var error: String?
+
+    private var groups: [(roomId: String, name: String, requests: [UnlockRequestFfi])] {
+        let requests = service.unlockRequestsBySpace[spaceId] ?? []
+        var order: [String] = []
+        var byRoom: [String: [UnlockRequestFfi]] = [:]
+        for request in requests {
+            if byRoom[request.roomId] == nil { order.append(request.roomId) }
+            byRoom[request.roomId, default: []].append(request)
+        }
+        let rooms = service.rooms(spaceId)
+        return order.map { id in
+            (id, rooms.first { $0.id == id }?.name ?? String(id.prefix(8)), byRoom[id] ?? [])
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("These devices want to reopen a private room's history. Only share if you're sure the request is theirs.")
+                .font(Theme.font(14))
+                .foregroundStyle(Theme.mutedFg)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(groups, id: \.roomId) { group in
+                        HStack(spacing: 6) {
+                            Button {
+                                if collapsed.contains(group.roomId) { collapsed.remove(group.roomId) }
+                                else { collapsed.insert(group.roomId) }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    PxIcon("lock", color: Theme.mutedFg)
+                                    Text(group.name).font(Theme.font(16, bold: true)).foregroundStyle(Theme.title).lineLimit(1)
+                                    PxIcon("chevron-down", color: Theme.mutedFg)
+                                        .rotationEffect(.degrees(collapsed.contains(group.roomId) ? 0 : 180))
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            Spacer(minLength: 0)
+                            PxButton(sending == group.roomId ? "Sharing..." : "Share all", fill: false, isEnabled: sending == nil) {
+                                share(group.roomId, group.requests.map(\.request))
+                            }
+                        }
+                        if !collapsed.contains(group.roomId) {
+                            ForEach(group.requests) { request in
+                                RequestRow(name: request.displayName.isEmpty ? String(request.device.prefix(8)) : request.displayName,
+                                           label: "Share", busyLabel: "Sharing...", busy: sending == request.request,
+                                           isEnabled: sending == nil, act: { share(request.request, [request.request]) }) {
+                                    Text("\(String(request.device.prefix(8))) · \(ago(request.receivedAt))")
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(Theme.mutedFg)
+                                }
+                                .padding(.leading, 8)
+                            }
+                        }
+                    }
+                    if groups.isEmpty {
+                        Text("No pending requests.").font(Theme.font(14)).foregroundStyle(Theme.mutedFg)
+                    }
+                }
+            }
+            .frame(maxHeight: 320)
+            if let error {
+                Text(error).font(Theme.font(14)).foregroundStyle(Theme.destructive)
+            }
+        }
+        .task { await service.loadUnlockRequests(spaceId: spaceId) }
+    }
+
+    private func ago(_ ms: UInt64) -> String {
+        let minutes = Int((Date().timeIntervalSince1970 * 1000 - Double(ms)) / 60000)
+        if minutes < 1 { return "just now" }
+        if minutes < 60 { return "\(minutes) min ago" }
+        return "\(minutes / 60) h ago"
+    }
+
+    private func share(_ key: String, _ requests: [String]) {
+        guard sending == nil else { return }
+        error = nil
+        sending = key
+        Task {
+            do { try await service.shareUnlock(spaceId: spaceId, requests: requests) }
+            catch { self.error = error.blabberMessage }
+            sending = nil
+        }
+    }
+}
+
 /// The admin approves a relay by its endpoint id (`AddRelayDialog.vue`).
 private struct AddRelayForm: View {
     @EnvironmentObject var service: BlabberService
@@ -713,7 +1130,7 @@ private struct AddRelayForm: View {
                 PxTextField(placeholder: "root", text: $name, submitLabel: .go, onSubmit: approve)
             }
             if approved || copied {
-                Text((approved ? "Approved. " : "") + (copied ? "The root node invite is on the clipboard: add it to the root node's config." : ""))
+                Text((approved ? "Approved. " : "") + (copied ? "Root node invite copied, add it to the root node's config." : ""))
                     .font(Theme.font(14))
                     .foregroundStyle(Theme.mutedFg)
             }

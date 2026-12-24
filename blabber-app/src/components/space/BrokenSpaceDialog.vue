@@ -80,7 +80,7 @@ async function remove() {
         Removing the space from this device leaves the space without an admin for good.
       </p>
       <p v-else class="text-sm text-muted-foreground">
-        Rejoin asks the admin to admit this device again as a new device; messages from before are not on this device
+        Rejoin asks the admin to admit this device again as a new device, messages from before are not on this device
         afterwards. Remove deletes the space from this device.
       </p>
       <p class="text-sm text-muted-foreground">
@@ -89,7 +89,7 @@ async function remove() {
       </p>
       <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
       <div class="flex justify-end gap-2">
-        <PxButton frame="ghostbutton" class="text-destructive" :disabled="busy" @click="remove">
+        <PxButton class="text-destructive" :disabled="busy" @click="remove">
           {{ confirmRemove ? 'Remove for good' : 'Remove' }}
         </PxButton>
         <PxButton v-if="!space?.admin" :disabled="busy" @click="rejoin">{{ busy ? 'Working...' : 'Rejoin' }}</PxButton>

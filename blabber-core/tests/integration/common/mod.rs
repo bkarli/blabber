@@ -5,12 +5,18 @@
 
 #![allow(dead_code)] // not every test file uses every helper
 
+use std::time::Duration;
+
 use anyhow::Result;
-use blabber_core::room::{MessageContent, MessageView};
+use blabber_core::invite::SpaceInvite;
+use blabber_core::room::{MessageContent, MessageView, Room};
 use blabber_core::space::Space;
 use blabber_core::{Identity, Node};
+use iroh_docs::AuthorId;
 use tempfile::TempDir;
 use uuid::Uuid;
+
+pub const WAIT_MS: u64 = 90_000;
 
 /// Extracts the text of a Text-content message, for convenient assertions
 /// (`assert!(history.iter().any(|m| message_text(m) == Some("hi")))`).
@@ -124,4 +130,63 @@ pub fn start_watchdog() {
             std::process::exit(124);
         });
     });
+}
+
+pub fn identity(node: &Node) -> iroh::EndpointId {
+    node.endpoint.as_ref().unwrap().id()
+}
+
+pub async fn admitted(node: &Node, space_id: Uuid, device: AuthorId, of: &Node) -> Result<()> {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(WAIT_MS);
+    loop {
+        match node.admit(space_id, device, identity(of)).await {
+            Ok(()) => return Ok(()),
+            Err(e) if tokio::time::Instant::now() < deadline => {
+                let _ = e;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            Err(e) => return Err(e.context("the admin never managed to admit the device")),
+        }
+    }
+}
+
+pub async fn requested(node: &Node, space_id: Uuid, device: AuthorId) -> bool {
+    let device = device.to_string();
+    wait_until_async(WAIT_MS, 200, || {
+        let device = device.clone();
+        async move {
+            node.join_requests(space_id)
+                .await
+                .map(|requests| requests.iter().any(|r| r.device == device))
+                .unwrap_or(false)
+        }
+    })
+    .await
+}
+
+pub async fn has_room(space: &Space, room_id: Uuid) -> bool {
+    wait_until_async(WAIT_MS, 200, || async move { space.room(room_id).await.is_ok() }).await
+}
+
+pub async fn has_text(room: &Room, text: &str) -> bool {
+    wait_until_async(WAIT_MS, 200, || async { room.list_messages().await.map(|m| m.iter().any(|m| message_text(m) == Some(text))).unwrap_or(false) }).await
+}
+
+pub async fn invite(space: &Space) -> Result<SpaceInvite> {
+    SpaceInvite::deserialize_invite(space.create_space_invite().await?.serialize_invite()?)
+}
+
+pub async fn started(dir: &std::path::Path, name: &str) -> Result<Node> {
+    start_watchdog();
+    let path = dir.join("identity.bin");
+    let identity = if path.exists() {
+        Identity::load_from_disk(&path, "password")?
+    } else {
+        let identity = Identity::new(name);
+        identity.store("password", &path)?;
+        Identity::load_from_disk(&path, "password")?
+    };
+    let mut node = Node::new(identity);
+    node.run(dir).await?;
+    Ok(node)
 }

@@ -16,7 +16,10 @@ use tokio::sync::{mpsc, Mutex, Notify, RwLock};
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::archive::{self, ArchiveSpec, ArchiveStore, Pending};
+use crate::threshold::{Blind, Header};
 use crate::crypto;
+use crate::events::ArchiveView;
 use crate::fs_group::{Delivery, FsSetup, FsTransport, MemberId, MessageId};
 use crate::room::{Message, MessageContent, MessageView};
 use crate::sealed_doc::{self, Scan};
@@ -33,6 +36,7 @@ const GRANTS_AAD: &[u8] = b"blabber space grants v1";
 const CHAT_ID_CONTEXT: &str = "blabber room message id v1";
 const ROTATION_INTERVAL_SECS: u64 = 60 * 60 * 24;
 const HANDOVER_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+const SEAL_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Serialize, Deserialize)]
 struct JoinRecord {
@@ -81,6 +85,8 @@ pub(crate) struct RoomGrant {
     pub(crate) messages_ticket: String,
     pub(crate) media_ticket: String,
     pub(crate) key: [u8; 32],
+    pub(crate) archive: Option<ArchiveSpec>,
+    pub(crate) removed: bool,
 }
 
 impl Drop for RoomGrant {
@@ -126,6 +132,84 @@ pub(crate) struct Grants {
 }
 
 impl Grants {
+    fn remove_archive(&mut self, room: Uuid) -> Result<()> {
+        let grant = self.rooms.iter_mut().find(|grant| grant.id == room).with_context(|| format!("no room {room} in this space"))?;
+        if grant.archive.is_none() {
+            bail!("room {room} is not an archive room");
+        }
+        if grant.removed {
+            bail!("archive room {room} was already removed");
+        }
+        grant.removed = true;
+        Ok(())
+    }
+
+    fn archive_rooms(&self) -> Vec<(Uuid, String)> {
+        self.rooms.iter().filter(|grant| grant.archive.is_some() && !grant.removed).map(|grant| (grant.id, grant.name.clone())).collect()
+    }
+
+    fn removed_rooms(&self) -> HashSet<Uuid> {
+        self.rooms.iter().filter(|grant| grant.removed).map(|grant| grant.id).collect()
+    }
+
+    fn merged(&self, incoming: &Grants) -> Option<(Grants, Grants)> {
+        let mut new = Grants::default();
+        let mut removed_rooms = Vec::new();
+        for room in &incoming.rooms {
+            match self.rooms.iter().find(|known| known.id == room.id) {
+                None => new.rooms.push(room.clone()),
+                Some(known) if room.removed && !known.removed => removed_rooms.push(room.id),
+                Some(_) => {}
+            }
+        }
+        for room in &incoming.call_rooms {
+            if !self.call_rooms.iter().any(|known| known.id == room.id) {
+                new.call_rooms.push(room.clone());
+            }
+        }
+        for grant in &incoming.devices {
+            let known = self.devices.iter().chain(new.devices.iter()).any(|known| known.device == grant.device);
+            if !known {
+                new.devices.push(grant.clone());
+            }
+        }
+        let mut removed = Vec::new();
+        for relay in &incoming.relays {
+            match self.relays.iter().chain(new.relays.iter()).find(|known| known.endpoint == relay.endpoint) {
+                None => new.relays.push(relay.clone()),
+                Some(known) if relay.removed && !known.removed => removed.push(relay.endpoint),
+                Some(_) => {}
+            }
+        }
+        let info = if self.info.is_none() { incoming.info.clone() } else { None };
+        if new.rooms.is_empty()
+            && removed_rooms.is_empty()
+            && new.call_rooms.is_empty()
+            && new.devices.is_empty()
+            && new.relays.is_empty()
+            && removed.is_empty()
+            && info.is_none()
+        {
+            return None;
+        }
+        let mut next = self.clone();
+        if info.is_some() {
+            next.info = info;
+        }
+        next.rooms.extend(new.rooms.iter().cloned());
+        next.call_rooms.extend(new.call_rooms.iter().cloned());
+        next.devices.extend(new.devices.iter().cloned());
+        next.relays.extend(new.relays.iter().cloned());
+        for room in next.rooms.iter_mut().filter(|room| removed_rooms.contains(&room.id)) {
+            room.removed = true;
+            new.rooms.push(room.clone());
+        }
+        for relay in next.relays.iter_mut().filter(|relay| removed.contains(&relay.endpoint)) {
+            relay.removed = true;
+        }
+        Some((next, new))
+    }
+
     fn identity_of(&self, device: AuthorId) -> Option<[u8; 32]> {
         self.devices.iter().find(|grant| grant.device == *device.as_bytes()).map(|grant| grant.identity)
     }
@@ -147,6 +231,25 @@ struct Rotation {
 enum SpaceMessage {
     Grants(Grants),
     Chat { room: Uuid, content: MessageContent, sent_at: u64 },
+    Archive { room: Uuid, body: Vec<u8> },
+}
+
+pub(crate) struct Unlocked {
+    pub(crate) keys: Vec<(Uuid, Zeroizing<[u8; 32]>)>,
+    pub(crate) generation: u64,
+    pub(crate) request: Uuid,
+}
+
+pub(crate) struct Received {
+    pub(crate) opened: Option<(MessageContent, u64)>,
+    pub(crate) listed: bool,
+    pub(crate) combine: Option<Pending>,
+}
+
+pub(crate) enum Incoming {
+    Grants(Grants),
+    Chat(Uuid, MessageView),
+    Archive { room: Uuid, id: Uuid, body: Vec<u8> },
 }
 
 pub(crate) struct GroupParams {
@@ -179,6 +282,7 @@ pub(crate) struct GroupSpace {
     pub(crate) changed: Notify,
     confirmed: Notify,
     info_imported: AtomicBool,
+    archives: ArchiveStore,
 }
 
 fn derive_key(context: &str, storage_key: &[u8; 32], space_id: Uuid) -> Zeroizing<[u8; 32]> {
@@ -217,6 +321,7 @@ impl GroupSpace {
         let grants_key = derive_key(GRANTS_KEY_CONTEXT, &params.storage_key, space_id);
         let grants_path = params.dir.join("grants.bin");
         let grants = load_grants(&grants_path, &grants_key, space_id).await?;
+        let archives = ArchiveStore::open(params.dir.join("archive.bin"), derive_key(archive::STATE_KEY_CONTEXT, &params.storage_key, space_id), space_id).await?;
         let rotation_path = params.dir.join("rotation.bin");
         let (events, deliveries) = mpsc::unbounded_channel();
         let transport = FsTransport::open(
@@ -270,6 +375,7 @@ impl GroupSpace {
             invite_path: params.invite_path.clone(),
             invite_key: params.storage_key.clone(),
             invite_stale: AtomicBool::new(true),
+            archives,
         };
         if rotation.is_none() {
             let first = *group.rotation.lock().await;
@@ -479,54 +585,15 @@ impl GroupSpace {
 
     pub(crate) async fn merge(&self, incoming: &Grants) -> Result<Grants> {
         let mut file = self.grants.lock().await;
-        let mut new = Grants::default();
-        for room in &incoming.rooms {
-            if !file.grants.rooms.iter().any(|known| known.id == room.id) {
-                new.rooms.push(room.clone());
-            }
-        }
-        for room in &incoming.call_rooms {
-            if !file.grants.call_rooms.iter().any(|known| known.id == room.id) {
-                new.call_rooms.push(room.clone());
-            }
-        }
-        for grant in &incoming.devices {
-            let known = file.grants.devices.iter().chain(new.devices.iter()).any(|known| known.device == grant.device);
-            if !known {
-                new.devices.push(grant.clone());
-            }
-        }
-        let mut removed = Vec::new();
-        for relay in &incoming.relays {
-            match file.grants.relays.iter().chain(new.relays.iter()).find(|known| known.endpoint == relay.endpoint) {
-                None => new.relays.push(relay.clone()),
-                Some(known) if relay.removed && !known.removed => removed.push(relay.endpoint),
-                Some(_) => {}
-            }
-        }
-        let info = if file.grants.info.is_none() { incoming.info.clone() } else { None };
-        if new.rooms.is_empty() && new.call_rooms.is_empty() && new.devices.is_empty() && new.relays.is_empty() && removed.is_empty() && info.is_none() {
-            return Ok(new);
-        }
-        let mut next = file.grants.clone();
-        if info.is_some() {
-            next.info = info;
-        }
-        next.rooms.extend(new.rooms.iter().cloned());
-        next.call_rooms.extend(new.call_rooms.iter().cloned());
-        next.devices.extend(new.devices.iter().cloned());
-        next.relays.extend(new.relays.iter().cloned());
-        for relay in next.relays.iter_mut().filter(|relay| removed.contains(&relay.endpoint)) {
-            relay.removed = true;
-        }
+        let Some((next, new)) = file.grants.merged(incoming) else { return Ok(Grants::default()) };
         let candidate = GrantsFile { grants: next, owed: file.owed };
         self.save(&candidate).await?;
         *file = candidate;
         Ok(new)
     }
 
-    pub(crate) fn read_grants(&self, by_admin: bool, plaintext: &[u8]) -> Option<Grants> {
-        grants_from(by_admin, plaintext)
+    pub(crate) fn read(&self, by_admin: bool, id: &MessageId, plaintext: &[u8]) -> Option<Incoming> {
+        read_message(self.space_id, by_admin, id, plaintext)
     }
 
     pub(crate) async fn set_peers(&self, peers: Vec<EndpointId>) {
@@ -536,24 +603,13 @@ impl GroupSpace {
     }
 
     pub(crate) async fn send_chat(&self, room: Uuid, content: MessageContent, sent_at: u64) -> Result<()> {
+        if self.grants.lock().await.grants.rooms.iter().any(|grant| grant.id == room && grant.archive.is_some()) {
+            bail!("an archive room never sends plain messages");
+        }
         let bytes = Zeroizing::new(postcard::to_allocvec(&SpaceMessage::Chat { room, content, sent_at })?);
         let guard = self.transport.read().await;
         guard.as_ref().context("the space's group is closed")?.send(&bytes).await?;
         Ok(())
-    }
-
-    pub(crate) fn read_chat(&self, id: &MessageId, plaintext: &[u8]) -> Option<(Uuid, MessageView)> {
-        let Ok(SpaceMessage::Chat { room, content, sent_at }) = postcard::from_bytes::<SpaceMessage>(plaintext) else {
-            return None;
-        };
-        let derived = blake3::derive_key(
-            CHAT_ID_CONTEXT,
-            &[self.space_id.as_bytes().as_slice(), &id.sender.0, &id.seq.to_be_bytes()].concat(),
-        );
-        let mut bytes = [0u8; 16];
-        bytes.copy_from_slice(&derived[..16]);
-        let message = Message { author: AuthorId::from(&id.sender.0).to_string(), content, sent_at };
-        Some((room, MessageView { id: Uuid::from_bytes(bytes), message }))
     }
 
     async fn publish(&self, file: &mut GrantsFile) -> Result<()> {
@@ -698,6 +754,36 @@ impl GroupSpace {
             eprintln!("[group {}] failed to send the room grants, retried later: {e:#}", self.space_id);
         }
         Ok(())
+    }
+
+    pub(crate) async fn remove_archive_room(&self, room: Uuid) -> Result<()> {
+        self.require_admin("removes archive rooms")?;
+        let mut file = self.grants.lock().await;
+        let mut candidate = GrantsFile { grants: file.grants.clone(), owed: true };
+        candidate.grants.remove_archive(room)?;
+        self.save(&candidate).await?;
+        *file = candidate;
+        self.changed.notify_one();
+        if let Err(e) = self.publish(&mut file).await {
+            eprintln!("[group {}] failed to send the room grants, retried later: {e:#}", self.space_id);
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn archive_rooms(&self) -> Vec<(Uuid, String)> {
+        if !self.is_admin() {
+            return Vec::new();
+        }
+        self.grants.lock().await.grants.archive_rooms()
+    }
+
+    pub(crate) async fn remove_archive_state(&self, room: Uuid) -> bool {
+        let busy_or_known = self.archives.file.try_lock().map_or(true, |file| file.has(room));
+        let listed = busy_or_known && self.archives.run(move |file| file.remove(room)).await.unwrap_or(false);
+        if let Err(e) = self.archives.remove_points(room).await {
+            eprintln!("[group {}] failed to delete the unlock requests of removed room {room}, retried later: {e:#}", self.space_id);
+        }
+        listed
     }
 
     pub(crate) async fn remove(&self, device: AuthorId) -> Result<()> {
@@ -857,6 +943,201 @@ impl GroupSpace {
         Ok(pending)
     }
 
+    pub(crate) async fn archive_spec(&self, room: Uuid) -> Option<ArchiveSpec> {
+        let file = self.grants.lock().await;
+        let spec = file.grants.rooms.iter().find(|grant| grant.id == room && !grant.removed)?.archive.clone()?;
+        spec.lists(self.device.as_bytes()).then_some(spec)
+    }
+
+    async fn own_archive_specs(&self) -> Vec<(Uuid, ArchiveSpec)> {
+        let me = *self.device.as_bytes();
+        let file = self.grants.lock().await;
+        file.grants
+            .rooms
+            .iter()
+            .filter(|grant| !grant.removed)
+            .filter_map(|grant| grant.archive.clone().filter(|spec| spec.lists(&me)).map(|spec| (grant.id, spec)))
+            .collect()
+    }
+
+    pub(crate) async fn start_archives(&self) {
+        self.initialize_archives().await;
+        self.flush_archives().await;
+    }
+
+    async fn initialize_archives(&self) {
+        let specs = self.own_archive_specs().await;
+        if self.archives.file.try_lock().is_ok_and(|file| specs.iter().all(|(room, _)| file.has(*room))) {
+            return;
+        }
+        let (space, me) = (self.space_id, *self.device.as_bytes());
+        self.archives.run(move |file| (file.initialize(space, &specs, &me), ())).await;
+    }
+
+    pub(crate) async fn archive_receive(&self, room: Uuid, sender: MemberId, body: Vec<u8>, deliverable: bool) -> Option<Received> {
+        let spec = self.archive_spec(room).await?;
+        self.initialize_archives().await;
+        let space = self.space_id;
+        let now = now_millis();
+        let current: HashSet<[u8; 32]> = self.current_members().await.unwrap_or_default().into_iter().map(|id| id.0).collect();
+        let outcome = self
+            .archives
+            .run(move |file| {
+                let outcome = file.receive(space, Some(&spec), room, &sender.0, &body, now, &current, deliverable);
+                (outcome.changed, outcome)
+            })
+            .await?;
+        if !outcome.send.is_empty() {
+            self.flush_archives().await;
+        }
+        Some(Received { opened: outcome.opened, listed: outcome.listed, combine: outcome.combine })
+    }
+
+    pub(crate) async fn start_unlock(&self, room: Uuid, headers: Vec<Header>, generation: u64) -> Result<Option<Pending>> {
+        let (params, _, _) = self.archive_sealing(room).await.context("the room's keys are not ready yet")?;
+        let (blind, points) = tokio::task::spawn_blocking(move || Blind::request(&params, &headers)).await??;
+        let (space, now) = (self.space_id, now_millis());
+        let started = self
+            .archives
+            .run(move |file| {
+                let started = file.start_unlock(space, room, blind, points, generation, now);
+                (started.is_ok(), started)
+            })
+            .await
+            .context("starting the unlock failed")??;
+        self.flush_archives().await;
+        Ok(started)
+    }
+
+    pub(crate) async fn combine_unlock(&self, room: Uuid, pending: Pending) -> Option<Unlocked> {
+        let request = pending.request();
+        let combined = match self.archive_sealing(room).await {
+            Some((_, public, dev)) => tokio::task::spawn_blocking(move || pending.combine(&public, &dev).map(|keys| (keys, pending.generation())))
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|combined| combined),
+            None => Err(anyhow::anyhow!("the room's keys are gone")),
+        };
+        match combined {
+            Ok((keys, generation)) => Some(Unlocked { keys, generation, request }),
+            Err(e) => {
+                eprintln!("[group {}] the unlock of room {room} failed and is closed: {e:#}", self.space_id);
+                self.close_unlock(room, Some(request)).await;
+                None
+            }
+        }
+    }
+
+    pub(crate) async fn close_unlock(&self, room: Uuid, request: Option<Uuid>) {
+        let (space, now) = (self.space_id, now_millis());
+        if self.archives.run(move |file| {
+            let closed = file.close_unlock(space, room, request, now);
+            (closed, closed)
+        })
+        .await
+        .unwrap_or(false)
+        {
+            self.flush_archives().await;
+        }
+    }
+
+    pub(crate) async fn share_unlock(&self, room: Uuid, requests: Vec<Uuid>) -> Vec<Uuid> {
+        let (space, now) = (self.space_id, now_millis());
+        let current: HashSet<[u8; 32]> = self.current_members().await.unwrap_or_default().into_iter().map(|id| id.0).collect();
+        let answered = self
+            .archives
+            .run(move |file| {
+                let answered = file.share(space, room, &requests, now, &current);
+                (!answered.is_empty(), answered)
+            })
+            .await
+            .unwrap_or_default();
+        if !answered.is_empty() {
+            self.flush_archives().await;
+        }
+        answered
+    }
+
+    pub(crate) async fn unlock_requests(&self, room: Uuid) -> Vec<(Uuid, [u8; 32], u64)> {
+        let current: HashSet<[u8; 32]> = self.current_members().await.unwrap_or_default().into_iter().map(|id| id.0).collect();
+        self.archives.file.lock().await.unlock_requests(room, now_millis(), &current)
+    }
+
+    pub(crate) async fn expire_unlocks(&self) -> bool {
+        let current: HashSet<[u8; 32]> = self.current_members().await.unwrap_or_default().into_iter().map(|id| id.0).collect();
+        let now = now_millis();
+        self.archives
+            .run(move |file| file.expire_unlocks(now, &current))
+            .await
+            .unwrap_or(false)
+    }
+
+    pub(crate) async fn unlock_progress(&self, room: Uuid) -> Option<(u32, u32)> {
+        self.archives.file.lock().await.unlock_progress(room)
+    }
+
+    pub(crate) async fn archive_sealing(&self, room: Uuid) -> Option<(crate::threshold::Params, crate::threshold::PublicKey, Zeroizing<[u8; 32]>)> {
+        let (params, public) = self.archives.file.lock().await.sealing(self.space_id, room)?;
+        Some((params, public, crate::archive_store::device_key(&self.invite_key, self.space_id, room)))
+    }
+
+    pub(crate) fn archive_ready(&self, room: Uuid) -> Result<()> {
+        self.archives.is_ready(room)
+    }
+
+    pub(crate) async fn send_archive_chat(&self, room: Uuid, content: MessageContent, sent_at: u64) -> Result<()> {
+        self.archive_ready(room)?;
+        let (space, me, today) = (self.space_id, *self.device.as_bytes(), archive::day_of(now_millis()));
+        let sealing = self.archives.run(move |file| (false, file.seal(space, room, &me, &content, sent_at, today)));
+        let sealed = tokio::time::timeout(SEAL_WAIT, sealing).await.map_err(|_| anyhow::anyhow!("the archive is busy saving its state; try again"))?;
+        let body = sealed.context("sealing the message failed")??;
+        self.send_archive(room, body).await
+    }
+
+    async fn flush_archives(&self) {
+        let mut grants = self.grants.lock().await;
+        let mut file = self.archives.file.lock().await;
+        let removed = grants.grants.removed_rooms();
+        let owed: Vec<(Uuid, Vec<u8>)> = file.owed().into_iter().filter(|(room, _)| !removed.contains(room)).collect();
+        if owed.is_empty() {
+            return;
+        }
+        if self.is_admin()
+            && grants.owed
+            && let Err(e) = self.publish(&mut grants).await
+        {
+            eprintln!("[group {}] archive messages wait until the room grants are sent: {e:#}", self.space_id);
+            return;
+        }
+        let mut sent = false;
+        for (room, body) in owed {
+            if let Err(e) = self.send_archive(room, body.clone()).await {
+                eprintln!("[group {}] failed to send an archive message, retried later: {e:#}", self.space_id);
+                break;
+            }
+            file.sent(room, &body);
+            sent = true;
+        }
+        if sent
+            && let Err(e) = self.archives.save(&file).await
+        {
+            eprintln!("[group {}] failed to record sent archive messages; they are sent again later: {e:#}", self.space_id);
+        }
+    }
+
+    async fn send_archive(&self, room: Uuid, body: Vec<u8>) -> Result<()> {
+        let bytes = Zeroizing::new(postcard::to_allocvec(&SpaceMessage::Archive { room, body })?);
+        let guard = self.transport.read().await;
+        guard.as_ref().context("the space's group is closed")?.send(&bytes).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn archive_view(&self, room: Uuid) -> Option<ArchiveView> {
+        let spec = self.archive_spec(room).await?;
+        let current: HashSet<[u8; 32]> = self.current_members().await.unwrap_or_default().into_iter().map(|id| id.0).collect();
+        Some(self.archives.file.lock().await.view(room, &spec, &current))
+    }
+
     pub(crate) async fn close(&self) {
         let transport = self.transport.write().await.take();
         if let Some(transport) = transport {
@@ -865,14 +1146,26 @@ impl GroupSpace {
     }
 }
 
-fn grants_from(by_admin: bool, plaintext: &[u8]) -> Option<Grants> {
-    if !by_admin {
-        return None;
+fn read_message(space_id: Uuid, by_admin: bool, id: &MessageId, plaintext: &[u8]) -> Option<Incoming> {
+    match postcard::from_bytes::<SpaceMessage>(plaintext).ok()? {
+        SpaceMessage::Grants(grants) => by_admin.then_some(Incoming::Grants(grants)),
+        SpaceMessage::Chat { room, content, sent_at } => {
+            let message = Message { author: AuthorId::from(&id.sender.0).to_string(), content, sent_at };
+            Some(Incoming::Chat(room, MessageView { id: chat_id(space_id, id), message }))
+        }
+        SpaceMessage::Archive { room, body } => Some(Incoming::Archive { room, id: chat_id(space_id, id), body }),
     }
-    match postcard::from_bytes::<SpaceMessage>(plaintext) {
-        Ok(SpaceMessage::Grants(grants)) => Some(grants),
-        Ok(SpaceMessage::Chat { .. }) | Err(_) => None,
-    }
+}
+
+fn chat_id(space_id: Uuid, id: &MessageId) -> Uuid {
+    let derived = blake3::derive_key(CHAT_ID_CONTEXT, &[space_id.as_bytes().as_slice(), &id.sender.0, &id.seq.to_be_bytes()].concat());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&derived[..16]);
+    Uuid::from_bytes(bytes)
+}
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_millis() as u64).unwrap_or(0)
 }
 
 fn now_secs() -> u64 {
@@ -899,27 +1192,4 @@ async fn load_grants(path: &Path, key: &[u8; 32], space_id: Uuid) -> Result<Gran
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn grants_are_taken_only_from_the_admin() {
-        let grants = Grants {
-            rooms: vec![RoomGrant {
-                id: Uuid::new_v4(),
-                name: "general".into(),
-                messages_ticket: String::new(),
-                media_ticket: String::new(),
-                key: [7; 32],
-            }],
-            call_rooms: Vec::new(),
-            devices: Vec::new(),
-            relays: Vec::new(),
-            info: None,
-        };
-        let plaintext = postcard::to_allocvec(&SpaceMessage::Grants(grants)).unwrap();
-        assert_eq!(grants_from(true, &plaintext).map(|g| g.rooms.len()), Some(1));
-        assert!(grants_from(false, &plaintext).is_none());
-        assert!(grants_from(true, b"junk").is_none());
-    }
-}
+mod tests;

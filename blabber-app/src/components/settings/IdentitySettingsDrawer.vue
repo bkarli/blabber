@@ -12,7 +12,6 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import PxButton from '@/components/pixel/PxButton.vue';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { api, type AudioDeviceInfo, type SoundEffect, type SoundEffectSetting } from '@/lib/tauri';
 import { useAuthStore } from '@/stores/auth';
 import PxIcon from '@/components/pixel/PxIcon.vue';
@@ -28,7 +27,6 @@ const SOUND_EFFECT_LABELS: Record<Exclude<SoundEffect, 'test'>, string> = {
 };
 
 const soundEffects = ref<SoundEffectSetting[]>([]);
-const soundEffectsOpen = ref(false);
 
 const open = defineModel<boolean>('open', { default: false });
 
@@ -171,7 +169,7 @@ async function handleLogout(){
         <SheetDescription>Manage your audio devices and identity.</SheetDescription>
       </SheetHeader>
 
-      <div class="flex-1 space-y-6 overflow-y-auto px-4 py-2">
+      <div class="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-2">
         <div class="space-y-4">
           <h3 class="text-sm font-semibold text-title-audio">Audio</h3>
 
@@ -232,26 +230,21 @@ async function handleLogout(){
 
         <Separator />
 
-        <Collapsible v-model:open="soundEffectsOpen">
-          <CollapsibleTrigger class="flex w-full items-center justify-between text-sm font-semibold text-title-sound">
-            Sound Effects
-            <PxIcon name="chevron-down" class="transition-transform" :class="{ 'rotate-180': soundEffectsOpen }" />
-          </CollapsibleTrigger>
-          <CollapsibleContent class="space-y-3 pt-3">
-            <div
-              v-for="setting in soundEffects"
-              :key="setting.effect"
-              class="flex items-center justify-between gap-4"
-            >
-              <Label :for="`sfx-${setting.effect}`">{{ SOUND_EFFECT_LABELS[setting.effect as Exclude<SoundEffect, 'test'>] }}</Label>
-              <Checkbox
-                :id="`sfx-${setting.effect}`"
-                :model-value="setting.enabled"
-                @update:model-value="(value) => setSoundEffectEnabled(setting.effect, value === true)"
-              />
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
+        <div class="space-y-3">
+          <h3 class="text-sm font-semibold text-title-sound">Sound Effects</h3>
+          <div
+            v-for="setting in soundEffects"
+            :key="setting.effect"
+            class="flex items-center justify-between gap-4"
+          >
+            <Label :for="`sfx-${setting.effect}`">{{ SOUND_EFFECT_LABELS[setting.effect as Exclude<SoundEffect, 'test'>] }}</Label>
+            <Checkbox
+              :id="`sfx-${setting.effect}`"
+              :model-value="setting.enabled"
+              @update:model-value="(value) => setSoundEffectEnabled(setting.effect, value === true)"
+            />
+          </div>
+        </div>
 
         <Separator />
 
@@ -265,13 +258,15 @@ async function handleLogout(){
             <span class="shrink-0 text-muted-foreground">Endpoint ID</span>
             <button
               type="button"
-              class="min-w-0 cursor-pointer text-right font-mono text-xs"
-              :class="endpointExpanded ? 'break-all' : 'max-w-55 truncate'"
+              class="flex min-w-0 cursor-pointer items-start gap-1 text-right font-mono text-xs"
               :title="endpointExpanded ? 'Click to collapse' : 'Click to show everything'"
               :disabled="!endpointId"
               @click="endpointExpanded = !endpointExpanded"
             >
-              {{ loadingEndpointId ? 'Loading...' : (endpointId ?? 'Unavailable') }}
+              <span class="min-w-0" :class="endpointExpanded ? 'break-all' : 'max-w-55 truncate'">
+                {{ loadingEndpointId ? 'Loading...' : (endpointId ?? 'Unavailable') }}
+              </span>
+              <PxIcon v-if="endpointId" :name="endpointExpanded ? 'eye-off' : 'eye'" class="shrink-0 text-muted-foreground" />
             </button>
           </div>
         </div>

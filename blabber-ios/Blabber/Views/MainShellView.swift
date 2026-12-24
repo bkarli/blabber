@@ -11,6 +11,7 @@ struct MainShellView: View {
 
     @State private var path = NavigationPath()
     @State private var activeRoomBySpace: [String: String] = [:]
+    @State private var showRemovedNotice = false
 
     var body: some View {
         ZStack {
@@ -32,6 +33,18 @@ struct MainShellView: View {
         .animation(.easeOut(duration: 0.2), value: service.call?.roomId)
         .animation(.easeOut(duration: 0.2), value: service.callMinimized)
         .task { await debugDeepLink() }
+        .onChange(of: service.removedRoom) { _, removed in
+            guard let removed else { return }
+            if activeRoomBySpace[removed.spaceId] == removed.roomId { activeRoomBySpace[removed.spaceId] = nil }
+            guard removed.open else { return }
+            path = NavigationPath()
+            showRemovedNotice = removed.notice
+        }
+        .pxDialog(isPresented: $showRemovedNotice, title: "Private room removed") {
+            Text("This private room was removed by the admin.")
+                .font(Theme.font(15))
+                .foregroundStyle(Theme.mutedFg)
+        }
         // a tapped notification: show that room on top of home
         .onChange(of: service.pendingRoute, initial: true) { _, route in
             guard let route else { return }

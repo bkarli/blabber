@@ -9,7 +9,6 @@ use iroh_gossip::{proto::TopicId, Gossip, ALPN as GOSSIP_ALPN};
 
 use anyhow::{Context, Result};
 use blabber_core::events::AppEvent;
-use blabber_core::identity::Identity;
 use blabber_core::invite::SpaceInvite;
 use blabber_core::node::Node;
 use blabber_core::room::{MessageContent, MessageView, Room};
@@ -20,45 +19,7 @@ use n0_future::StreamExt;
 use uuid::Uuid;
 
 use crate::common;
-use common::{make_node, message_text, wait_until_async};
-
-const WAIT_MS: u64 = 90_000;
-
-fn identity(node: &Node) -> iroh::EndpointId {
-    node.endpoint.as_ref().unwrap().id()
-}
-
-async fn admitted(node: &Node, space_id: Uuid, device: AuthorId, of: &Node) -> Result<()> {
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(WAIT_MS);
-    loop {
-        match node.admit(space_id, device, identity(of)).await {
-            Ok(()) => return Ok(()),
-            Err(e) if tokio::time::Instant::now() < deadline => {
-                let _ = e;
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
-            Err(e) => return Err(e.context("the admin never managed to admit the device")),
-        }
-    }
-}
-
-async fn requested(node: &Node, space_id: Uuid, device: AuthorId) -> bool {
-    let device = device.to_string();
-    wait_until_async(WAIT_MS, 200, || {
-        let device = device.clone();
-        async move {
-            node.join_requests(space_id)
-                .await
-                .map(|requests| requests.iter().any(|r| r.device == device))
-                .unwrap_or(false)
-        }
-    })
-    .await
-}
-
-async fn has_room(space: &Space, room_id: Uuid) -> bool {
-    wait_until_async(WAIT_MS, 200, || async move { space.room(room_id).await.is_ok() }).await
-}
+use common::{admitted, has_room, has_text, identity, invite, make_node, message_text, requested, started, wait_until_async, WAIT_MS};
 
 async fn member_ids(node: &Node, space_id: Uuid) -> Vec<String> {
     let mut ids: Vec<String> = node.members(space_id).await.unwrap_or_default().into_iter().filter(|m| !m.member.is_relay).map(|m| m.member.author_id).collect();
@@ -86,10 +47,6 @@ where
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     false
-}
-
-async fn invite(space: &Space) -> Result<SpaceInvite> {
-    SpaceInvite::deserialize_invite(space.create_space_invite().await?.serialize_invite()?)
 }
 
 #[tokio::test]
@@ -308,20 +265,6 @@ async fn a_join_request_copied_under_another_device_is_ignored() -> Result<()> {
     Ok(())
 }
 
-async fn started(dir: &std::path::Path, name: &str) -> Result<Node> {
-    let path = dir.join("identity.bin");
-    let identity = if path.exists() {
-        Identity::load_from_disk(&path, "password")?
-    } else {
-        let identity = Identity::new(name);
-        identity.store("password", &path)?;
-        Identity::load_from_disk(&path, "password")?
-    };
-    let mut node = Node::new(identity);
-    node.run(dir).await?;
-    Ok(node)
-}
-
 #[tokio::test]
 async fn a_v2_space_that_cannot_be_loaded_is_listed_as_broken_and_can_be_rejoined() -> Result<()> {
     common::start_watchdog();
@@ -509,10 +452,6 @@ async fn a_v2_space_survives_restarts_of_the_admin_and_the_member() -> Result<()
     node_a.shutdown().await?;
     node_b.shutdown().await?;
     Ok(())
-}
-
-async fn has_text(room: &Room, text: &str) -> bool {
-    wait_until_async(WAIT_MS, 200, || async { room.list_messages().await.map(|m| m.iter().any(|m| message_text(m) == Some(text))).unwrap_or(false) }).await
 }
 
 async fn message_ids(room: &Room) -> Result<Vec<Uuid>> {
@@ -1038,7 +977,6 @@ async fn a_burst_of_relay_records_does_not_stall_the_admin() -> Result<()> {
     Ok(())
 }
 
-
 #[tokio::test]
 async fn a_removed_device_is_dropped_from_a_running_call() -> Result<()> {
     let (node_a, _dir_a) = make_node("V2EvictAlice").await?;
@@ -1126,7 +1064,6 @@ async fn members_in_a_call_stay_connected_while_the_reconciler_runs() -> Result<
     assert!(both().await, "a member lost its call connection while the reconciler ran");
     Ok(())
 }
-
 
 #[tokio::test]
 async fn a_relay_record_is_never_listed_in_a_v2_space() -> Result<()> {

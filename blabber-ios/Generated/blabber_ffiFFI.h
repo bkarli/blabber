@@ -291,6 +291,16 @@ void uniffi_blabber_ffi_fn_method_blabberclient_admit(void*_Nonnull ptr, RustBuf
 void uniffi_blabber_ffi_fn_method_blabberclient_approve_relay(void*_Nonnull ptr, RustBuffer space_id, RustBuffer endpoint, RustBuffer name, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_ARCHIVE_ROOMS
+#define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_ARCHIVE_ROOMS
+RustBuffer uniffi_blabber_ffi_fn_method_blabberclient_archive_rooms(void*_Nonnull ptr, RustBuffer space_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_CREATE_ARCHIVE_ROOM
+#define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_CREATE_ARCHIVE_ROOM
+RustBuffer uniffi_blabber_ffi_fn_method_blabberclient_create_archive_room(void*_Nonnull ptr, RustBuffer space_id, RustBuffer name, uint8_t k, RustBuffer shareholders, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_CREATE_CALL_ROOM
 #define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_CREATE_CALL_ROOM
 RustBuffer uniffi_blabber_ffi_fn_method_blabberclient_create_call_room(void*_Nonnull ptr, RustBuffer space_id, RustBuffer name, RustCallStatus *_Nonnull out_status
@@ -366,6 +376,11 @@ RustBuffer uniffi_blabber_ffi_fn_method_blabberclient_list_identities(void*_Nonn
 RustBuffer uniffi_blabber_ffi_fn_method_blabberclient_list_messages(void*_Nonnull ptr, RustBuffer space_id, RustBuffer room_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_LOCK_ARCHIVE
+#define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_LOCK_ARCHIVE
+void uniffi_blabber_ffi_fn_method_blabberclient_lock_archive(void*_Nonnull ptr, RustBuffer space_id, RustBuffer room_id, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_LOGIN
 #define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_LOGIN
 RustBuffer uniffi_blabber_ffi_fn_method_blabberclient_login(void*_Nonnull ptr, RustBuffer display_name, RustBuffer password, RustCallStatus *_Nonnull out_status
@@ -401,6 +416,11 @@ RustBuffer uniffi_blabber_ffi_fn_method_blabberclient_refresh_unread(void*_Nonnu
 RustBuffer uniffi_blabber_ffi_fn_method_blabberclient_rejoin_broken_space(void*_Nonnull ptr, RustBuffer space_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_REMOVE_ARCHIVE_ROOM
+#define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_REMOVE_ARCHIVE_ROOM
+void uniffi_blabber_ffi_fn_method_blabberclient_remove_archive_room(void*_Nonnull ptr, RustBuffer space_id, RustBuffer room_id, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_REMOVE_BROKEN_SPACE
 #define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_REMOVE_BROKEN_SPACE
 void uniffi_blabber_ffi_fn_method_blabberclient_remove_broken_space(void*_Nonnull ptr, RustBuffer space_id, RustCallStatus *_Nonnull out_status
@@ -424,6 +444,11 @@ void uniffi_blabber_ffi_fn_method_blabberclient_remove_relay(void*_Nonnull ptr, 
 #ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_RENDER_VOICE_FRAMES
 #define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_RENDER_VOICE_FRAMES
 RustBuffer uniffi_blabber_ffi_fn_method_blabberclient_render_voice_frames(void*_Nonnull ptr, uint32_t count, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_REQUEST_UNLOCK
+#define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_REQUEST_UNLOCK
+RustBuffer uniffi_blabber_ffi_fn_method_blabberclient_request_unlock(void*_Nonnull ptr, RustBuffer space_id, RustBuffer room_id, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_RESYNC
@@ -466,9 +491,19 @@ RustBuffer uniffi_blabber_ffi_fn_method_blabberclient_set_muted(void*_Nonnull pt
 void uniffi_blabber_ffi_fn_method_blabberclient_set_push_token(void*_Nonnull ptr, RustBuffer token, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_SHARE_UNLOCK
+#define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_SHARE_UNLOCK
+RustBuffer uniffi_blabber_ffi_fn_method_blabberclient_share_unlock(void*_Nonnull ptr, RustBuffer space_id, RustBuffer requests, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_SNAPSHOT
 #define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_SNAPSHOT
 RustBuffer uniffi_blabber_ffi_fn_method_blabberclient_snapshot(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_UNLOCK_REQUESTS
+#define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_UNLOCK_REQUESTS
+RustBuffer uniffi_blabber_ffi_fn_method_blabberclient_unlock_requests(void*_Nonnull ptr, RustBuffer space_id, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_FN_METHOD_BLABBERCLIENT_VERIFY_PASSWORD
@@ -788,6 +823,18 @@ uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_approve_relay(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_ARCHIVE_ROOMS
+#define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_ARCHIVE_ROOMS
+uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_archive_rooms(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_CREATE_ARCHIVE_ROOM
+#define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_CREATE_ARCHIVE_ROOM
+uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_create_archive_room(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_CREATE_CALL_ROOM
 #define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_CREATE_CALL_ROOM
 uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_create_call_room(void
@@ -878,6 +925,12 @@ uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_list_messages(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_LOCK_ARCHIVE
+#define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_LOCK_ARCHIVE
+uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_lock_archive(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_LOGIN
 #define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_LOGIN
 uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_login(void
@@ -920,6 +973,12 @@ uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_rejoin_broken_space(vo
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_REMOVE_ARCHIVE_ROOM
+#define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_REMOVE_ARCHIVE_ROOM
+uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_remove_archive_room(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_REMOVE_BROKEN_SPACE
 #define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_REMOVE_BROKEN_SPACE
 uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_remove_broken_space(void
@@ -947,6 +1006,12 @@ uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_remove_relay(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_RENDER_VOICE_FRAMES
 #define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_RENDER_VOICE_FRAMES
 uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_render_voice_frames(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_REQUEST_UNLOCK
+#define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_REQUEST_UNLOCK
+uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_request_unlock(void
     
 );
 #endif
@@ -998,9 +1063,21 @@ uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_set_push_token(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_SHARE_UNLOCK
+#define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_SHARE_UNLOCK
+uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_share_unlock(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_SNAPSHOT
 #define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_SNAPSHOT
 uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_snapshot(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_UNLOCK_REQUESTS
+#define UNIFFI_FFIDEF_UNIFFI_BLABBER_FFI_CHECKSUM_METHOD_BLABBERCLIENT_UNLOCK_REQUESTS
+uint16_t uniffi_blabber_ffi_checksum_method_blabberclient_unlock_requests(void
     
 );
 #endif

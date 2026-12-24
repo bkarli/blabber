@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
+use blabber_core::events::ArchiveStatus;
 use blabber_core::room::MessageView;
-use blabber_core::space::RoomInfo;
+use blabber_core::space::{RoomInfo, UnlockRequestView};
 use tauri::State;
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 use uuid::Uuid;
@@ -28,6 +29,75 @@ pub async fn create_room(
 
     let room = space.create_room(node, author, name).await.stringify_err()?;
     Ok(RoomInfo::from(&room))
+}
+
+#[tauri::command]
+pub async fn create_archive_room(
+    state: State<'_, AppState>,
+    space_id: Uuid,
+    name: String,
+    k: u8,
+    shareholders: Vec<String>,
+) -> Result<Option<RoomInfo>, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Room name cannot be empty".to_string());
+    }
+    let shareholders = shareholders
+        .into_iter()
+        .map(|device| device.parse::<iroh_docs::AuthorId>().stringify_err())
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let node_guard = state.node.lock().await;
+    let node = require_node(&node_guard)?;
+    let space = node.space(space_id).stringify_err()?;
+    let author = space.writable_author().stringify_err()?;
+
+    space.create_archive_room(node, author, name, k, shareholders).await.stringify_err()
+}
+
+#[tauri::command]
+pub async fn lock_archive(state: State<'_, AppState>, space_id: Uuid, room_id: Uuid) -> Result<(), String> {
+    let node_guard = state.node.lock().await;
+    require_node(&node_guard)?.lock_archive(space_id, room_id).await.stringify_err()
+}
+
+#[tauri::command]
+pub async fn request_unlock(
+    state: State<'_, AppState>,
+    space_id: Uuid,
+    room_id: Uuid,
+) -> Result<ArchiveStatus, String> {
+    let node_guard = state.node.lock().await;
+    require_node(&node_guard)?.request_unlock(space_id, room_id).await.stringify_err()
+}
+
+#[tauri::command]
+pub async fn unlock_requests(state: State<'_, AppState>, space_id: Uuid) -> Result<Vec<UnlockRequestView>, String> {
+    let node_guard = state.node.lock().await;
+    require_node(&node_guard)?.unlock_requests(space_id).await.stringify_err()
+}
+
+#[tauri::command]
+pub async fn share_unlock(
+    state: State<'_, AppState>,
+    space_id: Uuid,
+    requests: Vec<Uuid>,
+) -> Result<Vec<Uuid>, String> {
+    let node_guard = state.node.lock().await;
+    require_node(&node_guard)?.share_unlock(space_id, requests).await.stringify_err()
+}
+
+#[tauri::command]
+pub async fn remove_archive_room(state: State<'_, AppState>, space_id: Uuid, room_id: Uuid) -> Result<(), String> {
+    let node_guard = state.node.lock().await;
+    require_node(&node_guard)?.remove_archive_room(space_id, room_id).await.stringify_err()
+}
+
+#[tauri::command]
+pub async fn archive_rooms(state: State<'_, AppState>, space_id: Uuid) -> Result<Vec<RoomInfo>, String> {
+    let node_guard = state.node.lock().await;
+    require_node(&node_guard)?.archive_rooms(space_id).await.stringify_err()
 }
 
 #[tauri::command]

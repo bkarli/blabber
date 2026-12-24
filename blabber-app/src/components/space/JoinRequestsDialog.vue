@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import PxButton from '@/components/pixel/PxButton.vue';
+import RequestRow from '@/components/space/RequestRow.vue';
 import { useAppStore, type JoinRequest } from '@/stores/app';
 
 const open = defineModel<boolean>('open', { default: false });
@@ -38,30 +38,29 @@ async function admit(request: JoinRequest) {
       <DialogHeader>
         <DialogTitle>Join requests</DialogTitle>
         <DialogDescription>
-          Every device asks to join on its own. Admit only devices you recognise: compare the endpoint id with the one
-          the person sees in their settings.
+          Every device asks to join on its own. Only admit devices you know and compare the endpoint id with the one
+          in their settings.
         </DialogDescription>
       </DialogHeader>
 
       <div class="flex max-h-[60vh] min-w-0 flex-col gap-2 overflow-y-auto">
-        <div
+        <RequestRow
           v-for="request in requests"
           :key="request.device"
-          class="flex items-center justify-between gap-3 px-line-b pb-2"
+          :name="request.display_name"
+          label="Admit"
+          busy-label="Admitting..."
+          :busy="admitting === request.device"
+          :disabled="admitting !== null"
+          @act="admit(request)"
         >
-          <div class="min-w-0 flex-1">
-            <div class="truncate text-name">{{ request.display_name }}</div>
-            <div class="font-mono text-xs break-all text-muted-foreground">
-              {{ request.endpoint_id }}
-            </div>
-            <div v-if="request.known_identity" class="text-xs text-muted-foreground">
-              Another device of a current member
-            </div>
+          <div class="font-mono text-xs break-all text-muted-foreground">
+            {{ request.endpoint_id }}
           </div>
-          <PxButton class="shrink-0" :disabled="admitting !== null" @click="admit(request)">
-            {{ admitting === request.device ? 'Admitting...' : 'Admit' }}
-          </PxButton>
-        </div>
+          <div v-if="request.known_identity" class="text-xs text-muted-foreground">
+            Another device of a current member
+          </div>
+        </RequestRow>
         <p v-if="requests.length === 0" class="text-sm text-muted-foreground">No pending requests.</p>
         <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
       </div>

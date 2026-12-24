@@ -7,7 +7,30 @@ import { invoke } from '@tauri-apps/api/core';
 let unlistenAppEvents: UnlistenFn | null = null;
 let session = 0;
 let queuedEvents: AppEvent[] | null = null;
-const joinRequestLoads = new Map<string, 'running' | 'again'>();
+const loads = new Map<string, 'running' | 'again'>();
+const archiveGenerations = new Map<string, number>();
+const liveDuringLoad = new Map<string, Set<Message[]>>();
+const ownRemovals = new Set<string>();
+
+async function coalesced(key: string, run: (current: number) => Promise<void>) {
+  if (loads.has(key)) {
+    loads.set(key, 'again');
+    return;
+  }
+  const current = session;
+  try {
+    do {
+      loads.set(key, 'running');
+      try {
+        await run(current);
+      } catch (e) {
+        console.error(`failed to load ${key}`, e);
+      }
+    } while (current === session && loads.get(key) === 'again');
+  } finally {
+    if (current === session) loads.delete(key);
+  }
+}
 
 export interface SpaceInfo {
   id: string;
@@ -49,6 +72,30 @@ export interface RoomInfo {
   name: string;
 }
 
+export type ArchiveStatus =
+  | { state: 'setting_up' }
+  | { state: 'failed' }
+  | { state: 'locked' }
+  | { state: 'unlocking'; approvals: number; needed: number }
+  | { state: 'unlocked' };
+
+export interface ArchiveView {
+  status: ArchiveStatus;
+  k: number;
+  shareholders: string[];
+  available: number;
+  reopenable: boolean;
+  fingerprint: string | null;
+}
+
+export interface UnlockRequest {
+  request: string;
+  room_id: string;
+  device: string;
+  display_name: string;
+  received_at: number;
+}
+
 export type MessageContent =
   | { Text: { text: string } }
   | { Image: { filename: string; mime: string; thumbnail_base64: string; media_key: string } }
@@ -73,6 +120,10 @@ export type AppEvent =
   | { type: 'CallParticipantLeft'; space_id: string; room_id: string; endpoint_id: string }
   | { type: 'SpaceAdded'; space_id: string; space_name: string; admin: string | null; device: string | null }
   | { type: 'JoinRequestsChanged'; space_id: string }
+  | { type: 'ArchiveChanged'; space_id: string; room_id: string; archive: ArchiveView }
+  | { type: 'UnlockRequestsChanged'; space_id: string }
+  | { type: 'RoomRemoved'; space_id: string; room_id: string }
+  | { type: 'ArchiveRoomsChanged'; space_id: string }
   | { type: 'SpaceRemoved'; space_id: string }
   | { type: 'CallStateChanged'; call: CallState | null };
 
@@ -91,6 +142,7 @@ export interface SpaceSnapshot {
   participants: Record<string, string[]>;
   admin: string | null;
   device: string | null;
+  archives: Record<string, ArchiveView>;
 }
 
 export interface Snapshot {
@@ -110,6 +162,10 @@ export const useAppStore = defineStore('app', {
     spaces: [] as SpaceInfo[],
     brokenSpaces: [] as BrokenSpace[],
     joinRequestsBySpace: {} as Record<string, JoinRequest[]>,
+    archivesByRoom: {} as Record<string, ArchiveView>,
+    unlockRequestsBySpace: {} as Record<string, UnlockRequest[]>,
+    removableArchivesBySpace: {} as Record<string, RoomInfo[]>,
+    removedRoom: null as { spaceId: string; roomId: string; notice: boolean } | null,
     roomsBySpace: {} as Record<string, RoomInfo[]>,
     channelsBySpace: {} as Record<string, RoomInfo[]>,
     membersBySpace: {} as Record<string, Member[]>,
@@ -133,6 +189,11 @@ export const useAppStore = defineStore('app', {
     isMuted: (state) => state.call?.muted ?? false,
     spaceById: (state) => (spaceId: string) => state.spaces.find((s) => s.id === spaceId),
     joinRequestsFor: (state) => (spaceId: string) => state.joinRequestsBySpace[spaceId] ?? [],
+    archiveFor: (state) => (roomId: string) => state.archivesByRoom[roomId] as ArchiveView | undefined,
+    unlockRequestsFor: (state) => (spaceId: string) => state.unlockRequestsBySpace[spaceId] ?? [],
+    removableArchivesFor: (state) => (spaceId: string) => state.removableArchivesBySpace[spaceId] ?? [],
+    hasArchives: (state) => (spaceId: string) =>
+      (state.roomsBySpace[spaceId] ?? []).some((room) => room.id in state.archivesByRoom),
 
     isEncrypted(): (spaceId: string) => boolean {
       return (spaceId) => !!this.spaceById(spaceId)?.admin;
@@ -230,8 +291,11 @@ export const useAppStore = defineStore('app', {
       this.call = snapshot.call;
       this.unreadRoomIds = Object.fromEntries(snapshot.unread.map((id) => [id, true]));
       this.online = snapshot.online;
-      for (const space of this.spaces) {
+      this.archivesByRoom = Object.fromEntries(snapshot.spaces.flatMap((s) => Object.entries(s.archives)));
+      for (const space of snapshot.spaces) {
         if (this.isAdmin(space.id)) void this.loadJoinRequests(space.id);
+        if (Object.keys(space.archives).length > 0) void this.loadUnlockRequests(space.id);
+        void this.loadRemovableArchives(space.id);
       }
     },
 
@@ -262,6 +326,14 @@ export const useAppStore = defineStore('app', {
         });
       } else if (payload.type === 'JoinRequestsChanged') {
         void this.loadJoinRequests(payload.space_id);
+      } else if (payload.type === 'ArchiveChanged') {
+        this.handleArchiveChanged(payload);
+      } else if (payload.type === 'UnlockRequestsChanged') {
+        void this.loadUnlockRequests(payload.space_id);
+      } else if (payload.type === 'RoomRemoved') {
+        this.handleRoomRemoved(payload, !ownRemovals.has(payload.room_id));
+      } else if (payload.type === 'ArchiveRoomsChanged') {
+        void this.loadRemovableArchives(payload.space_id);
       } else if (payload.type === 'SpaceRemoved') {
         this.removeSpace(payload.space_id);
       } else if (payload.type === 'CallStateChanged') {
@@ -293,6 +365,7 @@ export const useAppStore = defineStore('app', {
     },
 
     handleNewMessage({ room_id, message }: { space_id: string; room_id: string; message: Message }) {
+      for (const seen of liveDuringLoad.get(room_id) ?? []) seen.push(message);
       const list = (this.messagesByRoom[room_id] ??= []);
       if (!list.some((m) => m.id === message.id)) {
         list.push(message);
@@ -341,6 +414,50 @@ export const useAppStore = defineStore('app', {
       }
     },
 
+    handleArchiveChanged({ space_id, room_id, archive }: { space_id: string; room_id: string; archive: ArchiveView }) {
+      archiveGenerations.set(room_id, (archiveGenerations.get(room_id) ?? 0) + 1);
+      this.archivesByRoom[room_id] = archive;
+      if (archive.status.state === 'locked') this.messagesByRoom[room_id] = [];
+      if (archive.status.state === 'locked' || archive.status.state === 'unlocked') {
+        void this.reloadArchiveMessages(space_id, room_id);
+      }
+      void this.loadUnlockRequests(space_id);
+    },
+
+    async reloadArchiveMessages(spaceId: string, roomId: string) {
+      const current = session;
+      const generation = archiveGenerations.get(roomId) ?? 0;
+      const seen: Message[] = [];
+      const collectors = liveDuringLoad.get(roomId) ?? new Set<Message[]>();
+      liveDuringLoad.set(roomId, collectors);
+      collectors.add(seen);
+      try {
+        const messages = await invoke<Message[]>('list_messages', { spaceId, roomId });
+        if (current !== session || archiveGenerations.get(roomId) !== generation || !(roomId in this.archivesByRoom)) return;
+        const merged = new Map(messages.map((m) => [m.id, m]));
+        for (const message of seen) merged.set(message.id, message);
+        this.messagesByRoom[roomId] = Array.from(merged.values()).sort((a, b) => a.sent_at - b.sent_at);
+      } catch (e) {
+        console.error('failed to load messages', e);
+      } finally {
+        collectors.delete(seen);
+        if (collectors.size === 0 && liveDuringLoad.get(roomId) === collectors) liveDuringLoad.delete(roomId);
+      }
+    },
+
+    handleRoomRemoved({ space_id, room_id }: { space_id: string; room_id: string }, notice: boolean) {
+      const rooms = this.roomsBySpace[space_id] ?? [];
+      const listed = rooms.some((r) => r.id === room_id);
+      if (listed) this.roomsBySpace[space_id] = rooms.filter((r) => r.id !== room_id);
+      archiveGenerations.set(room_id, (archiveGenerations.get(room_id) ?? 0) + 1);
+      delete this.messagesByRoom[room_id];
+      delete this.archivesByRoom[room_id];
+      delete this.unreadRoomIds[room_id];
+      const requests = this.unlockRequestsBySpace[space_id];
+      if (requests) this.unlockRequestsBySpace[space_id] = requests.filter((r) => r.room_id !== room_id);
+      if (listed) this.removedRoom = { spaceId: space_id, roomId: room_id, notice };
+    },
+
     // The space list is the same as the node registry. SpaceAdded/SpaceRemoved
     // events and the command results both make the same update.
     replaceOrAddSpace(info: SpaceInfo) {
@@ -356,9 +473,12 @@ export const useAppStore = defineStore('app', {
     removeSpace(spaceId: string) {
       this.spaces = this.spaces.filter((s) => s.id !== spaceId);
       delete this.joinRequestsBySpace[spaceId];
+      delete this.unlockRequestsBySpace[spaceId];
+      delete this.removableArchivesBySpace[spaceId];
       for (const room of this.roomsBySpace[spaceId] ?? []) {
         delete this.messagesByRoom[room.id];
         delete this.unreadRoomIds[room.id];
+        delete this.archivesByRoom[room.id];
       }
       for (const channel of this.channelsBySpace[spaceId] ?? []) {
         delete this.participantsByRoom[channel.id];
@@ -376,26 +496,62 @@ export const useAppStore = defineStore('app', {
 
     async loadJoinRequests(spaceId: string) {
       if (!this.isAdmin(spaceId)) return;
-      if (joinRequestLoads.has(spaceId)) {
-        joinRequestLoads.set(spaceId, 'again');
-        return;
-      }
-      const current = session;
-      joinRequestLoads.set(spaceId, 'running');
+      await coalesced(`join requests of ${spaceId}`, async (current) => {
+        if (!this.spaceById(spaceId)) return;
+        const requests = await invoke<JoinRequest[]>('join_requests', { spaceId });
+        if (current === session && this.spaceById(spaceId)) this.joinRequestsBySpace[spaceId] = requests;
+      });
+    },
+
+    async loadUnlockRequests(spaceId: string) {
+      await coalesced(`unlock requests of ${spaceId}`, async (current) => {
+        if (!this.spaceById(spaceId)) return;
+        const requests = await invoke<UnlockRequest[]>('unlock_requests', { spaceId });
+        if (current === session && this.spaceById(spaceId)) this.unlockRequestsBySpace[spaceId] = requests;
+      });
+    },
+
+    async loadRemovableArchives(spaceId: string) {
+      await coalesced(`private rooms of ${spaceId}`, async (current) => {
+        if (!this.spaceById(spaceId)) return;
+        const rooms = await invoke<RoomInfo[]>('archive_rooms', { spaceId });
+        if (current === session && this.spaceById(spaceId)) this.removableArchivesBySpace[spaceId] = rooms;
+      });
+    },
+
+    async createArchiveRoom(spaceId: string, name: string, k: number, shareholders: string[]) {
+      const room = await invoke<RoomInfo | null>('create_archive_room', { spaceId, name, k, shareholders });
+      if (room) this.handleNewRoom({ space_id: spaceId, room_id: room.id, room_name: room.name });
+      return room;
+    },
+
+    async lockArchive(spaceId: string, roomId: string) {
+      await invoke<void>('lock_archive', { spaceId, roomId });
+    },
+
+    async requestUnlock(spaceId: string, roomId: string) {
+      await invoke<ArchiveStatus>('request_unlock', { spaceId, roomId });
+    },
+
+    async shareUnlock(spaceId: string, requests: string[]) {
+      const answered = await invoke<string[]>('share_unlock', { spaceId, requests });
+      const list = this.unlockRequestsBySpace[spaceId];
+      if (list) this.unlockRequestsBySpace[spaceId] = list.filter((r) => !answered.includes(r.request));
+      if (answered.length < requests.length) void this.loadUnlockRequests(spaceId);
+      return answered;
+    },
+
+    async removeArchiveRoom(spaceId: string, roomId: string) {
+      ownRemovals.add(roomId);
       try {
-        do {
-          joinRequestLoads.set(spaceId, 'running');
-          try {
-            const requests = await invoke<JoinRequest[]>('join_requests', { spaceId });
-            if (current !== session || !this.spaceById(spaceId)) return;
-            this.joinRequestsBySpace[spaceId] = requests;
-          } catch (e) {
-            console.error('failed to load join requests', e);
-          }
-        } while (current === session && joinRequestLoads.get(spaceId) === 'again');
-      } finally {
-        if (current === session) joinRequestLoads.delete(spaceId);
+        await invoke<void>('remove_archive_room', { spaceId, roomId });
+      } catch (e) {
+        ownRemovals.delete(roomId);
+        throw e;
       }
+      const list = this.removableArchivesBySpace[spaceId];
+      if (list) this.removableArchivesBySpace[spaceId] = list.filter((r) => r.id !== roomId);
+      this.handleRoomRemoved({ space_id: spaceId, room_id: roomId }, false);
     },
 
     async admit(spaceId: string, request: JoinRequest) {
@@ -474,6 +630,7 @@ export const useAppStore = defineStore('app', {
     },
 
     async loadMessages(spaceId: string, roomId: string) {
+      if (roomId in this.archivesByRoom) return this.reloadArchiveMessages(spaceId, roomId);
       const messages = await invoke<Message[]>('list_messages', { spaceId, roomId });
       const merged = new Map((this.messagesByRoom[roomId] ?? []).map((m) => [m.id, m]));
       for (const message of messages) {
@@ -519,7 +676,10 @@ export const useAppStore = defineStore('app', {
     /** Drops all session state (call state included) on logout, so the next identity's init() starts fresh. */
     reset() {
       session++;
-      joinRequestLoads.clear();
+      loads.clear();
+      archiveGenerations.clear();
+      liveDuringLoad.clear();
+      ownRemovals.clear();
       queuedEvents = null;
       unlistenAppEvents?.();
       unlistenAppEvents = null;

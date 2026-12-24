@@ -92,7 +92,7 @@ async function handleJoin() {
               @update:model-value="(value) => (encrypted = value === true)"
             />
             <div class="space-y-1">
-              <Label for="space-encrypted">End-to-end encrypted</Label>
+              <Label for="space-encrypted">Encrypted space </Label>
               <p class="text-xs text-muted-foreground">
                 You admit every device that asks to join. New members don't see older messages, and removed devices can't
                 read new ones.

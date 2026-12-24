@@ -36,6 +36,7 @@
   --color-title-audio: var(--title-audio);
   --color-title-sound: var(--title-sound);
   --color-title-identity: var(--title-identity);
+  --color-title-admin: var(--title-admin);
   --color-title: var(--title);
   --color-title-name: var(--title-name);
   --color-title-you: var(--title-you);
@@ -88,6 +89,7 @@
 --title-audio: #DBD18E; /* bold: settings section Audio */
 --title-sound: #DBA097; /* bold: settings section Sound Effects */
 --title-identity: #A197DB; /* bold: settings section Identity */
+--title-admin: #E3BE5B; /* bold: the admin crown and panel (RoomSidebar) */
 --title: #C6DB97; /* bold: other headings (dialog / drawer titles, member list sections) */
 --title-name: #97D2DB; /* bold: names (other users' messages, open room in ChatHeader, app name in TitleBar) */
 --title-you: #C6DB97; /* bold: your own name above your messages */
@@ -134,6 +136,7 @@
 --title-audio: #DBD18E; /* bold: settings section Audio */
 --title-sound: #DBA097; /* bold: settings section Sound Effects */
 --title-identity: #A197DB; /* bold: settings section Identity */
+--title-admin: #E3BE5B; /* bold: the admin crown and panel (RoomSidebar) */
 --title: #C6DB97; /* bold: other headings (dialog / drawer titles, member list sections) */
 --title-name: #97D2DB; /* bold: names (other users' messages, open room in ChatHeader, app name in TitleBar) */
 --title-you: #C6DB97; /* bold: your own name above your messages */

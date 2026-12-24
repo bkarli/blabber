@@ -17,6 +17,9 @@ import UserProfileBar from '@/components/layout/UserProfileBar.vue';
 import PxIcon from '@/components/pixel/PxIcon.vue';
 import JoinRequestsDialog from '@/components/space/JoinRequestsDialog.vue';
 import AddRelayDialog from '@/components/space/AddRelayDialog.vue';
+import UnlockRequestsDialog from '@/components/space/UnlockRequestsDialog.vue';
+import PrivateRoomsDialog from '@/components/space/PrivateRoomsDialog.vue';
+import AdminPanelDialog, { type AdminAction } from '@/components/space/AdminPanelDialog.vue';
 
 const MAX_VISIBLE_PARTICIPANTS = 5;
 
@@ -31,6 +34,15 @@ const createChannelOpen = ref(false);
 const confirmLeaveOpen = ref(false);
 const joinRequestsOpen = ref(false);
 const addRelayOpen = ref(false);
+const unlockRequestsOpen = ref(false);
+const privateRoomsOpen = ref(false);
+const adminOpen = ref(false);
+
+function pickAdmin(action: AdminAction) {
+  if (action === 'requests') joinRequestsOpen.value = true;
+  else if (action === 'relay') addRelayOpen.value = true;
+  else privateRoomsOpen.value = true;
+}
 const leaving = ref(false);
 const leaveError = ref<string | null>(null);
 const successor = ref<string | null>(null);
@@ -47,6 +59,11 @@ const encrypted = computed(() => store.isEncrypted(props.spaceId));
 const isAdmin = computed(() => store.isAdmin(props.spaceId));
 const canCreate = computed(() => store.canCreateRooms(props.spaceId));
 const requestCount = computed(() => store.joinRequestsFor(props.spaceId).length);
+const hasArchives = computed(() => store.hasArchives(props.spaceId));
+const unlockCount = computed(() => store.unlockRequestsFor(props.spaceId).length);
+const canRemovePrivate = computed(
+  () => encrypted.value && isAdmin.value && store.removableArchivesFor(props.spaceId).length > 0,
+);
 
 const copied = ref(false);
 const relayCopied = ref(false);
@@ -118,13 +135,26 @@ async function joinChannel(channelId: string) {
         <PxButton
           v-if="isAdmin"
           frame="ghostbutton"
-          class="relative text-muted-foreground hover:text-foreground"
-          :class="{ 'text-primary': requestCount > 0 }"
-          :title="requestCount > 0 ? `${requestCount} join request(s)` : 'Join requests'"
-          @click="joinRequestsOpen = true"
+          class="relative text-title-admin hover:brightness-125"
+          :title="requestCount > 0 ? `Admin, ${requestCount} join request(s)` : 'Admin'"
+          @click="adminOpen = true"
         >
-          <PxIcon name="user-plus" />
-          <span v-if="requestCount > 0" class="text-xs">{{ requestCount }}</span>
+          <PxIcon name="crown" />
+          <span
+            v-if="requestCount > 0"
+            class="pointer-events-none absolute -top-1.5 -right-2 min-w-3.5 bg-primary px-0.5 text-center text-[10px] leading-3.5 font-bold text-primary-foreground"
+          >{{ requestCount }}</span>
+        </PxButton>
+        <PxButton
+          v-if="hasArchives"
+          frame="ghostbutton"
+          class="relative text-muted-foreground hover:text-foreground"
+          :class="{ 'text-primary': unlockCount > 0 }"
+          :title="unlockCount > 0 ? `${unlockCount} unlock request(s)` : 'Unlock requests'"
+          @click="unlockRequestsOpen = true"
+        >
+          <PxIcon name="key" />
+          <span v-if="unlockCount > 0" class="text-xs">{{ unlockCount }}</span>
         </PxButton>
         <PxButton
           frame="ghostbutton"
@@ -136,19 +166,10 @@ async function joinChannel(channelId: string) {
           <PxIcon name="share-2" v-else />
         </PxButton>
         <PxButton
-          v-if="encrypted && isAdmin"
-          frame="ghostbutton"
-          class="text-muted-foreground hover:text-foreground"
-          title="Add a root node"
-          @click="addRelayOpen = true"
-        >
-          <PxIcon name="server" />
-        </PxButton>
-        <PxButton
           v-if="!encrypted"
           frame="ghostbutton"
           class="text-muted-foreground hover:text-foreground"
-          title="Get root node invite (never carries this space's decryption key)"
+          title="Get root node invite, it never has the space key"
           @click="handleShareRelay"
         >
           <PxIcon name="check" v-if="relayCopied" class="text-primary" />
@@ -187,9 +208,10 @@ async function joinChannel(channelId: string) {
           class="w-full justify-start font-normal text-muted-foreground hover:text-foreground"
           :class="{ 'text-foreground': room.id === activeRoomId }"
           :selected="room.id === activeRoomId"
+          :title="store.archiveFor(room.id) ? 'Private room' : undefined"
           @click="openRoom(room.id)"
         >
-          <PxIcon name="hash" />
+          <PxIcon :name="store.archiveFor(room.id) ? 'lock' : 'hash'" />
           <span class="truncate">{{ room.name }}</span>
           <span
             v-if="store.isRoomUnread(room.id)"
@@ -263,7 +285,10 @@ async function joinChannel(channelId: string) {
     <CreateRoomDialog v-model:open="createRoomOpen" :space-id="spaceId" />
     <CreateChannelDialog v-model:open="createChannelOpen" :space-id="spaceId" />
     <JoinRequestsDialog v-if="isAdmin" v-model:open="joinRequestsOpen" :space-id="spaceId" />
-    <AddRelayDialog v-if="isAdmin && encrypted" v-model:open="addRelayOpen" :space-id="spaceId" />
+    <AddRelayDialog v-if="isAdmin" v-model:open="addRelayOpen" :space-id="spaceId" />
+    <UnlockRequestsDialog v-if="hasArchives" v-model:open="unlockRequestsOpen" :space-id="spaceId" />
+    <PrivateRoomsDialog v-if="canRemovePrivate" v-model:open="privateRoomsOpen" :space-id="spaceId" />
+    <AdminPanelDialog v-if="isAdmin" v-model:open="adminOpen" :space-id="spaceId" @pick="pickAdmin" />
 
     <AlertDialog v-model:open="confirmLeaveOpen">
       <AlertDialogContent>
@@ -275,7 +300,7 @@ async function joinChannel(channelId: string) {
         </AlertDialogHeader>
         <div v-if="successors.length > 0" class="flex flex-col gap-2">
           <p class="text-sm text-muted-foreground">
-            You are the admin. Pick the member who takes over; their device has to be online to confirm.
+            You are the admin. Pick who takes over, their device has to be online to confirm.
           </p>
           <PxButton
             v-for="member in successors"

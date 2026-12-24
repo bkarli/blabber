@@ -16,13 +16,16 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::archive::ArchiveSpec;
 use crate::call_rooms::CallRoom;
+use crate::events::{ArchiveStatus, ArchiveView};
 use crate::fs_group::FsEvent;
-use crate::group_space::{CallRoomGrant, Grants, GroupParams, GroupSpace, JOIN_PREFIX, RoomGrant};
+use crate::group_space::{CallRoomGrant, Grants, GroupParams, GroupSpace, Incoming, Unlocked, JOIN_PREFIX, RoomGrant};
+use crate::read_state::{ReadChange, ReadSignal};
 use crate::invite::{Invite, RelayInvite, SpaceInvite, StoredSpace};
 use crate::message_store::MessageStoreRoot;
 use crate::presence::{MemberView, Presence};
-use crate::room::Room;
+use crate::room::{Message, MessageView, Room};
 use crate::sealed_doc::{self, Change, Scan, SealedDoc};
 use crate::{AppEvent, Node};
 
@@ -38,6 +41,7 @@ const CALLROOM_PREFIX: &str = "callroom/";
 const CALLROOM_RELAY_PREFIX: &str = "callroom-relay/";
 const GROUP_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 const CATCH_UP_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(10);
+const NO_GROUP: &str = "archive rooms need an encrypted space";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Member {
@@ -113,6 +117,15 @@ impl From<&CallRoom> for RoomInfo {
     }
 }
 
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct UnlockRequestView {
+    pub request: Uuid,
+    pub room_id: Uuid,
+    pub device: String,
+    pub display_name: String,
+    pub received_at: u64,
+}
+
 #[derive(Serialize, Debug, Clone)]
 pub struct JoinRequestView {
     pub device: String,
@@ -131,6 +144,7 @@ pub struct SpaceSnapshot {
     pub participants: HashMap<Uuid, Vec<String>>,
     pub admin: Option<String>,
     pub device: Option<String>,
+    pub archives: HashMap<Uuid, ArchiveView>,
 }
 
 #[derive(Clone)]
@@ -161,7 +175,11 @@ pub struct Space {
     /// Every background watcher of this space and its rooms.
     watch_handles: Arc<StdMutex<Option<Vec<JoinHandle<()>>>>>,
     message_store: Arc<OnceLock<MessageStoreRoot>>,
+    read_signal: Arc<OnceLock<tokio::sync::mpsc::UnboundedSender<ReadSignal>>>,
     group: Option<Arc<GroupSpace>>,
+    archive_views: Arc<StdMutex<HashMap<Uuid, ArchiveView>>>,
+    archive_updates: Arc<Mutex<()>>,
+    applying: Arc<Mutex<()>>,
 }
 
 impl Space {
@@ -274,7 +292,11 @@ impl Space {
             online: Default::default(),
             watch_handles: Arc::new(StdMutex::new(Some(Vec::new()))),
             message_store: Default::default(),
+            read_signal: Default::default(),
             group: None,
+            archive_views: Default::default(),
+            archive_updates: Default::default(),
+            applying: Default::default(),
         }
     }
 
@@ -576,6 +598,7 @@ impl Space {
             participants,
             admin: self.group_admin().map(|admin| admin.to_string()),
             device: self.group.as_ref().map(|group| group.device().to_string()),
+            archives: self.archive_views.lock().unwrap().clone(),
         }
     }
 
@@ -656,7 +679,7 @@ impl Space {
 
     pub async fn create_room(&self, node: &Node, author: AuthorId, name: impl Into<String>) -> Result<Room> {
         if let Some(group) = &self.group {
-            return self.create_group_room(group, node, author, name.into()).await;
+            return self.create_group_room(group, node, author, name.into(), None).await?.context("the room was not created");
         }
         let sealed = self.sealed().context("cannot create a room")?;
         let name = name.into();
@@ -746,10 +769,45 @@ impl Space {
         Ok(room)
     }
 
-    async fn create_group_room(&self, group: &GroupSpace, node: &Node, author: AuthorId, name: String) -> Result<Room> {
+    pub async fn create_archive_room(
+        &self,
+        node: &Node,
+        author: AuthorId,
+        name: impl Into<String>,
+        k: u8,
+        shareholders: Vec<AuthorId>,
+    ) -> Result<Option<RoomInfo>> {
+        let group = self.group.as_ref().context(NO_GROUP)?;
         group.require_admin("creates rooms")?;
+        let spec = ArchiveSpec::new(k, shareholders.iter().map(|device| *device.as_bytes()).collect())?;
+        let members = group.members(&self.members, &self.blobs).await?;
+        for device in &shareholders {
+            let id = device.to_string();
+            match members.iter().find(|member| member.author_id == id) {
+                Some(member) if !member.is_relay => {}
+                Some(_) => anyhow::bail!("{id} is a root node, not a shareholder device"),
+                None => anyhow::bail!("{id} is not a current member of the space"),
+            }
+        }
+        let room = self.create_group_room(group, node, author, name.into(), Some(spec)).await?;
+        Ok(room.as_ref().map(RoomInfo::from))
+    }
+
+    async fn create_group_room(
+        &self,
+        group: &GroupSpace,
+        node: &Node,
+        author: AuthorId,
+        name: String,
+        archive: Option<ArchiveSpec>,
+    ) -> Result<Option<Room>> {
+        group.require_admin("creates rooms")?;
+        let listed = archive.as_ref().is_none_or(|spec| spec.lists(group.device().as_bytes()));
         let key = Arc::new(Zeroizing::new(rand::rng().random::<[u8; 32]>()));
-        let room = Room::new(&self.docs, self.blobs.clone(), name.clone(), Some(key.clone())).await?.with_group(self.group.clone());
+        let room = Room::new(&self.docs, self.blobs.clone(), name.clone(), Some(key.clone()))
+            .await?
+            .with_group(self.group.clone())
+            .with_archive(archive.is_some());
 
         let messages_ticket = room.messages.share(ShareMode::Write, AddrInfoOptions::RelayAndAddresses).await?;
         let media_ticket = room.media.share(ShareMode::Write, AddrInfoOptions::RelayAndAddresses).await?;
@@ -763,11 +821,14 @@ impl Space {
         self.info
             .set_bytes(author, relay_key.into_bytes(), postcard::to_allocvec(&relay_record)?)
             .await?;
-        self.rooms.lock().await.push(room.clone());
-        if let Err(e) = self.watch_room(&room, &node.events).await {
-            self.rooms.lock().await.retain(|known| known.id != room.id);
-            return Err(e);
+        if listed {
+            self.rooms.lock().await.push(room.clone());
+            if let Err(e) = self.watch_room(&room, &node.events).await {
+                self.rooms.lock().await.retain(|known| known.id != room.id);
+                return Err(e);
+            }
         }
+        let is_archive = archive.is_some();
         let granted = group
             .grant(|grants| {
                 grants.rooms.push(RoomGrant {
@@ -776,6 +837,8 @@ impl Space {
                     messages_ticket: messages_ticket.to_string(),
                     media_ticket: media_ticket.to_string(),
                     key: **key,
+                    archive,
+                    removed: false,
                 })
             })
             .await;
@@ -783,13 +846,24 @@ impl Space {
             self.rooms.lock().await.retain(|known| known.id != room.id);
             return Err(e);
         }
-
+        if is_archive {
+            let _ = node.events.send(AppEvent::ArchiveRoomsChanged { space_id: self.id });
+        }
+        if !listed {
+            return Ok(None);
+        }
+        if is_archive {
+            self.announce_archive(group, room.id, &node.events).await;
+        }
         let _ = node.events.send(AppEvent::NewRoom {
             space_id: self.id,
             room_id: room.id,
             room_name: room.name.clone(),
         });
-        Ok(room)
+        if is_archive {
+            group.start_archives().await;
+        }
+        Ok(Some(room))
     }
 
     async fn create_group_call_room(&self, group: &GroupSpace, node: &Node, author: AuthorId, name: String) -> Result<CallRoom> {
@@ -832,11 +906,27 @@ impl Space {
         Ok(room)
     }
 
-    async fn add_grants(&self, grants: &Grants, events: &broadcast::Sender<AppEvent>) {
+    async fn add_saved_grants(&self, group: &GroupSpace, events: &broadcast::Sender<AppEvent>) {
+        let _applying = self.applying.lock().await;
+        self.apply_grants(&group.grants().await, events).await;
+    }
+
+    async fn apply_grants(&self, grants: &Grants, events: &broadcast::Sender<AppEvent>) {
+        let device = self.author.map(|author| *author.as_bytes()).unwrap_or_default();
         for room in &grants.rooms {
+            if room.archive.as_ref().is_some_and(|spec| !spec.lists(&device)) {
+                continue;
+            }
+            if room.removed && room.archive.is_some() {
+                if let Some(group) = &self.group {
+                    self.remove_archive(group, room.id, events).await;
+                }
+                continue;
+            }
             let key = Some(Arc::new(Zeroizing::new(room.key)));
+            let archive = room.archive.is_some();
             if let Err(e) = self
-                .add_room(room.id, room.name.clone(), &room.messages_ticket, &room.media_ticket, key, events)
+                .add_room(room.id, room.name.clone(), &room.messages_ticket, &room.media_ticket, key, archive, events)
                 .await
             {
                 eprintln!("[{}] failed to add room {}: {e:#}", self.name, room.id);
@@ -846,6 +936,174 @@ impl Space {
             let key = Some(Arc::new(Zeroizing::new(room.key)));
             if let Err(e) = self.add_call_room(room.id, room.name.clone(), &room.ticket, key, events).await {
                 eprintln!("[{}] failed to add call room {}: {e:#}", self.name, room.id);
+            }
+        }
+        if let Some(group) = &self.group {
+            group.start_archives().await;
+        }
+    }
+
+    async fn remove_archive(&self, group: &GroupSpace, room_id: Uuid, events: &broadcast::Sender<AppEvent>) {
+        let took = {
+            let _updating = self.archive_updates.lock().await;
+            let taken = {
+                let mut rooms = self.rooms.lock().await;
+                rooms.iter().position(|room| room.id == room_id).map(|at| rooms.remove(at))
+            };
+            if let Some(room) = &taken {
+                room.remove_archive().await;
+                self.archive_views.lock().unwrap().remove(&room_id);
+                let _ = events.send(AppEvent::RoomRemoved { space_id: self.id, room_id });
+            }
+            taken.is_some()
+        };
+        if group.remove_archive_state(room_id).await {
+            let _ = events.send(AppEvent::UnlockRequestsChanged { space_id: self.id });
+        }
+        if let Some(root) = self.message_store.get()
+            && let Err(e) = crate::archive_store::remove_room_files(root, room_id).await
+        {
+            eprintln!("[{}] failed to delete the history of removed room {room_id}, retried later: {e:#}", self.name);
+        }
+        if took {
+            self.signal_read(room_id, ReadChange::Removed);
+        }
+    }
+
+    pub(crate) async fn remove_archive_room(&self, room_id: Uuid, events: &broadcast::Sender<AppEvent>) -> Result<()> {
+        let group = self.group.as_ref().context(NO_GROUP)?;
+        let _applying = self.applying.lock().await;
+        group.remove_archive_room(room_id).await?;
+        let _ = events.send(AppEvent::ArchiveRoomsChanged { space_id: self.id });
+        self.remove_archive(group, room_id, events).await;
+        Ok(())
+    }
+
+    pub(crate) async fn archive_rooms(&self) -> Vec<RoomInfo> {
+        let Some(group) = &self.group else { return Vec::new() };
+        group.archive_rooms().await.into_iter().map(|(id, name)| RoomInfo { id, name }).collect()
+    }
+
+    async fn archive_view_of(&self, group: &GroupSpace, room_id: Uuid) -> Option<ArchiveView> {
+        let mut archive = group.archive_view(room_id).await?;
+        if archive.status == ArchiveStatus::Unlocked
+            && let Ok(room) = self.room(room_id).await
+        {
+            if let Some(root) = self.message_store.get() {
+                room.open_archive_log(root).await;
+            }
+            if room.archive_locked() {
+                archive.status = match group.unlock_progress(room_id).await {
+                    Some((approvals, needed)) => ArchiveStatus::Unlocking { approvals, needed },
+                    None => ArchiveStatus::Locked,
+                };
+            }
+        }
+        Some(archive)
+    }
+
+    fn signal_read(&self, room_id: Uuid, change: ReadChange) {
+        if let Some(signal) = self.read_signal.get() {
+            let _ = signal.send(ReadSignal { space_id: self.id, room_id, change });
+        }
+    }
+
+    fn spawn_combine(&self, room: Room, pending: crate::archive::Pending, events: broadcast::Sender<AppEvent>) {
+        let Some(group) = self.group.clone() else { return };
+        let space = self.clone();
+        self.keep(tokio::spawn(async move {
+            match group.combine_unlock(room.id, pending).await {
+                Some(unlocked) => space.finish_unlock(&group, &room, unlocked, &events).await,
+                None => space.refresh_archives(&group, &events).await,
+            }
+        }));
+    }
+
+    async fn finish_unlock(&self, group: &GroupSpace, room: &Room, unlocked: Unlocked, events: &broadcast::Sender<AppEvent>) {
+        let request = unlocked.request;
+        match room.fill_unlock(unlocked.keys, unlocked.generation).await {
+            Ok(true) => self.signal_read(room.id, ReadChange::Restarted),
+            Ok(false) => eprintln!("[{}] an unlock of room {} finished after a lock or restart and was dropped", self.name, room.id),
+            Err(e) => eprintln!("[{}] failed to reopen the history of room {}: {e:#}", self.name, room.id),
+        }
+        self.refresh_archives(group, events).await;
+        group.close_unlock(room.id, Some(request)).await;
+        if !room.archive_locked() {
+            group.close_unlock(room.id, None).await;
+        }
+        self.refresh_archives(group, events).await;
+    }
+
+    pub(crate) async fn request_unlock(&self, room_id: Uuid, events: &broadcast::Sender<AppEvent>) -> Result<ArchiveStatus> {
+        let group = self.group.as_ref().context(NO_GROUP)?;
+        let room = self.room(room_id).await?;
+        if !room.is_archive() {
+            anyhow::bail!("room {room_id} is not an archive room");
+        }
+        if let Some((headers, generation)) = room.unlock_headers().await
+            && let Some(pending) = group.start_unlock(room_id, headers, generation).await?
+        {
+            self.spawn_combine(room.clone(), pending, events.clone());
+        }
+        self.refresh_archives(group, events).await;
+        Ok(self.archive_views.lock().unwrap().get(&room_id).map(|view| view.status.clone()).unwrap_or(ArchiveStatus::SettingUp))
+    }
+
+    pub(crate) async fn cancel_unlock(&self, room_id: Uuid) {
+        if let Some(group) = &self.group {
+            group.close_unlock(room_id, None).await;
+        }
+    }
+
+    pub(crate) async fn unlock_requests(&self) -> Vec<UnlockRequestView> {
+        let Some(group) = &self.group else { return Vec::new() };
+        let rooms: Vec<Uuid> = self.archive_views.lock().unwrap().keys().copied().collect();
+        let members = self.member_cache.lock().await.clone();
+        let mut views = Vec::new();
+        for room_id in rooms {
+            for (request, device, received_at) in group.unlock_requests(room_id).await {
+                let device = AuthorId::from(&device).to_string();
+                let display_name = members.iter().find(|member| member.author_id == device).map(|member| member.display_name.clone()).unwrap_or_default();
+                views.push(UnlockRequestView { request, room_id, device, display_name, received_at });
+            }
+        }
+        views
+    }
+
+    pub(crate) async fn share_unlock(&self, requests: Vec<Uuid>, events: &broadcast::Sender<AppEvent>) -> Vec<Uuid> {
+        let Some(group) = &self.group else { return Vec::new() };
+        let rooms: Vec<Uuid> = self.archive_views.lock().unwrap().keys().copied().collect();
+        let mut answered = Vec::new();
+        for room_id in rooms {
+            answered.extend(group.share_unlock(room_id, requests.clone()).await);
+        }
+        if !answered.is_empty() {
+            let _ = events.send(AppEvent::UnlockRequestsChanged { space_id: self.id });
+        }
+        answered
+    }
+
+    pub(crate) async fn archive_status_changed(&self, events: &broadcast::Sender<AppEvent>) {
+        if let Some(group) = &self.group {
+            self.refresh_archives(group, events).await;
+        }
+    }
+
+    async fn announce_archive(&self, group: &GroupSpace, room_id: Uuid, events: &broadcast::Sender<AppEvent>) {
+        let _updating = self.archive_updates.lock().await;
+        let Some(archive) = self.archive_view_of(group, room_id).await else { return };
+        self.archive_views.lock().unwrap().insert(room_id, archive.clone());
+        let _ = events.send(AppEvent::ArchiveChanged { space_id: self.id, room_id, archive });
+    }
+
+    async fn refresh_archives(&self, group: &GroupSpace, events: &broadcast::Sender<AppEvent>) {
+        let _updating = self.archive_updates.lock().await;
+        let rooms: Vec<Uuid> = self.archive_views.lock().unwrap().keys().copied().collect();
+        for room_id in rooms {
+            let Some(archive) = self.archive_view_of(group, room_id).await else { continue };
+            let changed = self.archive_views.lock().unwrap().insert(room_id, archive.clone()).as_ref() != Some(&archive);
+            if changed {
+                let _ = events.send(AppEvent::ArchiveChanged { space_id: self.id, room_id, archive });
             }
         }
     }
@@ -882,6 +1140,7 @@ impl Space {
 
     /// Import a room discovered in the info doc and start watching it.
     /// No-op if we already know it. Relays get no name and no `NewRoom` event.
+    #[allow(clippy::too_many_arguments)]
     async fn add_room(
         &self,
         id: Uuid,
@@ -889,6 +1148,7 @@ impl Space {
         messages_ticket: &str,
         media_ticket: &str,
         key: Option<Arc<Zeroizing<[u8; 32]>>>,
+        archive: bool,
         events: &broadcast::Sender<AppEvent>,
     ) -> Result<()> {
         if self.is_known_room(id).await {
@@ -905,7 +1165,8 @@ impl Space {
             key,
         )
         .await?
-        .with_group(self.group.clone());
+        .with_group(self.group.clone())
+        .with_archive(archive);
 
         self.rooms.lock().await.push(room.clone());
         self.watch_room(&room, events).await?;
@@ -913,6 +1174,9 @@ impl Space {
         self.sync_with(vec![room.messages.clone(), room.media.clone()], peers).await;
 
         if !self.is_relay() {
+            if let Some(group) = self.group.as_ref().filter(|_| archive) {
+                self.announce_archive(group, room.id, events).await;
+            }
             let _ = events.send(AppEvent::NewRoom {
                 space_id: self.id,
                 room_id: room.id,
@@ -965,6 +1229,10 @@ impl Space {
         let label = format!("{}/call/{}", self.name, room.name);
         self.keep(room.watch(events.clone(), self.blobs.clone(), label, self.id).await?);
         Ok(())
+    }
+
+    pub(crate) fn set_read_signal(&self, signal: tokio::sync::mpsc::UnboundedSender<ReadSignal>) {
+        let _ = self.read_signal.set(signal);
     }
 
     pub(crate) fn set_message_store(&self, root: MessageStoreRoot) {
@@ -1029,7 +1297,7 @@ impl Space {
                 self.keep(self.watch_call_rooms(sealed, events).await?);
             }
             (None, Some(group)) => {
-                self.add_grants(&group.grants().await, &events).await;
+                self.add_saved_grants(group, &events).await;
                 let (signal, signals) = tokio::sync::mpsc::unbounded_channel();
                 self.keep(self.watch_joins(signal).await?);
                 if let Some(handle) = self.watch_group(group.clone(), signals, events, presence) {
@@ -1119,18 +1387,25 @@ impl Space {
                     }
                     _ = group.changed.notified() => {
                         let _ = events.send(AppEvent::JoinRequestsChanged { space_id: space.id });
+                        if !space.archive_views.lock().unwrap().is_empty() {
+                            let _ = events.send(AppEvent::UnlockRequestsChanged { space_id: space.id });
+                        }
                     }
                     _ = tick.tick() => {
                         group.take_over_info(&space.docs).await;
                         if group.invite_stale() {
                             group.rewrite_stored_invite(space.encrypted_invite(group.invite_key()).await);
                         }
-                        space.add_grants(&group.grants().await, &events).await;
+                        space.add_saved_grants(&group, &events).await;
                         group.rotate_if_due().await;
+                        if group.expire_unlocks().await {
+                            let _ = events.send(AppEvent::UnlockRequestsChanged { space_id: space.id });
+                        }
                     }
                 }
                 group.sweep_departed(&space.members).await;
                 space.refresh_members(&group, &events, &presence).await;
+                space.refresh_archives(&group, &events).await;
             }
         }))
     }
@@ -1139,24 +1414,49 @@ impl Space {
         match event {
             FsEvent::Message { id, sender, plaintext, by_admin } => {
                 group.confirm(*sender, *by_admin);
-                let Some(grants) = group.read_grants(*by_admin, plaintext) else {
-                    let Some((room_id, message)) = group.read_chat(id, plaintext) else { return };
-                    match self.room(room_id).await {
-                        Ok(room) => room.deliver(message, events, self.id).await,
+                match group.read(*by_admin, id, plaintext) {
+                    None => {}
+                    Some(Incoming::Chat(room_id, message)) => match self.room(room_id).await {
+                        Ok(room) if room.is_archive() => eprintln!("[{}] dropping plain message {} for archive room {room_id}", self.name, message.id),
+                        Ok(room) => {
+                            room.deliver(message, events, self.id).await;
+                        }
                         Err(e) => eprintln!("[{}] dropping message {}: {e:#}", self.name, message.id),
+                    },
+                    Some(Incoming::Grants(grants)) => {
+                        let _applying = self.applying.lock().await;
+                        let new = loop {
+                            match group.merge(&grants).await {
+                                Ok(new) => break new,
+                                Err(e) => {
+                                    eprintln!("[{}] failed to store room grants, retrying: {e:#}", self.name);
+                                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                                }
+                            }
+                        };
+                        self.apply_grants(&new, events).await;
                     }
-                    return;
-                };
-                let new = loop {
-                    match group.merge(&grants).await {
-                        Ok(new) => break new,
-                        Err(e) => {
-                            eprintln!("[{}] failed to store room grants, retrying: {e:#}", self.name);
-                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    Some(Incoming::Archive { room, id: message_id, body }) => {
+                        let target = self.room(room).await.ok();
+                        let received = {
+                            let _applying = self.applying.lock().await;
+                            group.archive_receive(room, *sender, body, target.is_some()).await
+                        };
+                        let Some(received) = received else { return };
+                        if received.listed {
+                            let _ = events.send(AppEvent::UnlockRequestsChanged { space_id: self.id });
+                        }
+                        let Some(archive) = target else { return };
+                        if let Some(pending) = received.combine {
+                            self.spawn_combine(archive.clone(), pending, events.clone());
+                        }
+                        let Some((content, sent_at)) = received.opened else { return };
+                        let message = MessageView { id: message_id, message: Message { author: AuthorId::from(&sender.0).to_string(), content, sent_at } };
+                        if archive.deliver(message, events, self.id).await {
+                            self.signal_read(room, ReadChange::Delivered);
                         }
                     }
-                };
-                self.add_grants(&new, events).await;
+                }
             }
             FsEvent::AdminChanged { admin } => {
                 let admin = AuthorId::from(admin.0);
@@ -1168,9 +1468,15 @@ impl Space {
                     admin: Some(admin.to_string()),
                     device: Some(group.device().to_string()),
                 });
+                let _ = events.send(AppEvent::ArchiveRoomsChanged { space_id: self.id });
                 group.changed.notify_one();
             }
-            FsEvent::MembersChanged { .. } | FsEvent::RemovedOurselves => {}
+            FsEvent::MembersChanged { .. } => {
+                if !self.archive_views.lock().unwrap().is_empty() {
+                    let _ = events.send(AppEvent::UnlockRequestsChanged { space_id: self.id });
+                }
+            }
+            FsEvent::RemovedOurselves => {}
             FsEvent::Dropped { id, reason } => eprintln!("[{}] group message {id} dropped: {reason}", self.name),
             FsEvent::BundleRefused { member, reason } => eprintln!("[{}] key bundle of {member:?} refused: {reason}", self.name),
         }
@@ -1276,7 +1582,7 @@ impl Space {
                     let Ok(record) = postcard::from_bytes::<RoomRecord>(&plaintext) else { return };
                     let id = record.id;
                     if let Err(e) = space
-                        .add_room(id, record.name, &record.messages_ticket, &record.media_ticket, space.key.clone(), &events)
+                        .add_room(id, record.name, &record.messages_ticket, &record.media_ticket, space.key.clone(), false, &events)
                         .await
                     {
                         eprintln!("[{}] failed to add room {id}: {e:#}", space.name);
@@ -1322,7 +1628,7 @@ impl Space {
                 let id = record.id;
                 // the relay never learns the real name; the id stands in
                 if let Err(e) = space
-                    .add_room(id, id.to_string(), &record.messages_ticket, &record.media_ticket, None, &events)
+                    .add_room(id, id.to_string(), &record.messages_ticket, &record.media_ticket, None, false, &events)
                     .await
                 {
                     eprintln!("[{}] failed to add relay room {id}: {e:#}", space.name);

@@ -19,12 +19,12 @@ use crate::events::AppEvent;
 use crate::group_space::{device_author, withdraw_join_request, GroupParams};
 use crate::invite::{Invite, RelayInvite, SpaceInvite, StoredSpace};
 use crate::presence::{classify_connection, MemberView, Presence};
-use crate::read_state::ReadState;
+use crate::read_state::{ReadChange, ReadSignal, ReadState};
 use crate::message_store::MessageStoreRoot;
 use crate::registry::SpaceRegistry;
 use crate::room::Room;
 use crate::sound_effects::{SoundEffect, SoundEffects};
-use crate::space::{JoinRequestView, Space, SpaceSnapshot};
+use crate::space::{JoinRequestView, RoomInfo, Space, SpaceSnapshot};
 use crate::storage::NodeStorage;
 use crate::Identity;
 
@@ -79,6 +79,8 @@ pub struct Node {
     presence_task: Option<JoinHandle<()>>,
     read: Arc<tokio::sync::Mutex<ReadState>>,
     read_task: Option<JoinHandle<()>>,
+    read_signal: tokio::sync::mpsc::UnboundedSender<ReadSignal>,
+    read_signals: Option<tokio::sync::mpsc::UnboundedReceiver<ReadSignal>>,
     /// protocols added by the embedding binary, mounted by `create_router`
     extra_protocols: Vec<(Vec<u8>, Box<dyn iroh::protocol::DynProtocolHandler>)>,
 }
@@ -96,6 +98,7 @@ impl Node {
         let (events, _) = broadcast::channel(256);
         let local = SecretKey::from_bytes(identity.secret.as_bytes()).public();
         let sound = Arc::new(crate::sound::SoundHandler::new());
+        let (read_signal, read_signals) = tokio::sync::mpsc::unbounded_channel();
         Self {
             identity,
             storage: None,
@@ -116,6 +119,8 @@ impl Node {
             presence_task: None,
             read: Arc::default(),
             read_task: None,
+            read_signal,
+            read_signals: Some(read_signals),
             extra_protocols: Vec::new(),
         }
     }
@@ -150,6 +155,37 @@ impl Node {
         self.read.lock().await.set_active(target, &self.spaces, &self.events).await;
     }
 
+    pub async fn lock_archive(&self, space_id: Uuid, room_id: Uuid) -> Result<()> {
+        let space = self.space(space_id)?;
+        let room = space.room(room_id).await?;
+        room.lock_archive().await?;
+        space.cancel_unlock(room_id).await;
+        self.read.lock().await.reset_archive(space_id, room_id, &self.events);
+        let _ = self.read_signal.send(ReadSignal { space_id, room_id, change: ReadChange::Delivered });
+        space.archive_status_changed(&self.events).await;
+        Ok(())
+    }
+
+    pub async fn request_unlock(&self, space_id: Uuid, room_id: Uuid) -> Result<crate::events::ArchiveStatus> {
+        self.space(space_id)?.request_unlock(room_id, &self.events).await
+    }
+
+    pub async fn unlock_requests(&self, space_id: Uuid) -> Result<Vec<crate::space::UnlockRequestView>> {
+        Ok(self.space(space_id)?.unlock_requests().await)
+    }
+
+    pub async fn share_unlock(&self, space_id: Uuid, requests: Vec<Uuid>) -> Result<Vec<Uuid>> {
+        Ok(self.space(space_id)?.share_unlock(requests, &self.events).await)
+    }
+
+    pub async fn remove_archive_room(&self, space_id: Uuid, room_id: Uuid) -> Result<()> {
+        self.space(space_id)?.remove_archive_room(room_id, &self.events).await
+    }
+
+    pub async fn archive_rooms(&self, space_id: Uuid) -> Result<Vec<RoomInfo>> {
+        Ok(self.space(space_id)?.archive_rooms().await)
+    }
+
     pub async fn start_read_tracking(&mut self) -> Result<()> {
         if self.read_task.is_some() {
             return Ok(());
@@ -157,6 +193,7 @@ impl Node {
         let path = self.storage()?.read_state_path();
         *self.read.lock().await = ReadState::load(path, self.local_storage_key()).await;
         let mut rx = self.events.subscribe();
+        let mut signals = self.read_signals.take().context("read tracking was started before")?;
         let read = self.read.clone();
         let spaces = self.spaces.clone();
         let events = self.events.clone();
@@ -165,10 +202,18 @@ impl Node {
             loop {
                 let mut touched = HashSet::new();
                 let mut lagged = false;
-                match rx.recv().await {
-                    Ok(event) => collect_message_room(event, &mut touched),
-                    Err(broadcast::error::RecvError::Lagged(_)) => lagged = true,
-                    Err(broadcast::error::RecvError::Closed) => break,
+                tokio::select! {
+                    received = rx.recv() => match received {
+                        Ok(event) => collect_message_room(event, &mut touched),
+                        Err(broadcast::error::RecvError::Lagged(_)) => lagged = true,
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    },
+                    Some(signal) = signals.recv() => {
+                        collect_signal(signal, &read, &mut touched).await;
+                    }
+                }
+                while let Ok(signal) = signals.try_recv() {
+                    collect_signal(signal, &read, &mut touched).await;
                 }
                 loop {
                     match rx.try_recv() {
@@ -399,6 +444,7 @@ impl Node {
     async fn watch_space(&self, space: &Space) -> Result<()> {
         let key = Zeroizing::new(blake3::derive_key("blabber message store v1", self.identity.secret.as_bytes()));
         space.set_message_store(MessageStoreRoot::new(self.storage()?.rooms_dir(space.id()), key));
+        space.set_read_signal(self.read_signal.clone());
         space.watch(self.events.clone(), self.presence.clone()).await?;
         space.seed_group_entries(self.require_endpoint()?);
         Ok(())
@@ -1043,6 +1089,19 @@ const PRESENCE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_se
 /// How often known peers without a live link are dialled again.
 const REDIAL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
+async fn collect_signal(signal: ReadSignal, read: &tokio::sync::Mutex<ReadState>, touched: &mut HashSet<(Uuid, Uuid)>) {
+    match signal.change {
+        ReadChange::Delivered => {}
+        ReadChange::Restarted => read.lock().await.restart_archive(signal.space_id, signal.room_id),
+        ReadChange::Removed => {
+            read.lock().await.remove_archive(signal.space_id, signal.room_id);
+            touched.remove(&(signal.space_id, signal.room_id));
+            return;
+        }
+    }
+    touched.insert((signal.space_id, signal.room_id));
+}
+
 fn collect_message_room(event: AppEvent, touched: &mut HashSet<(Uuid, Uuid)>) {
     if let AppEvent::NewMessage { space_id, room_id, .. } = event {
         touched.insert((space_id, room_id));
@@ -1072,165 +1131,4 @@ async fn refresh_connections(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use anyhow::Context;
-    use tempfile::tempdir;
-
-    #[tokio::test]
-    async fn watch_members_emits_member_changed_event_for_new_entry() -> Result<()> {
-        let identity = crate::identity::Identity::new("Alice");
-        let mut node = Node::new(identity);
-        let dir = tempdir().context("failed to create tempdir")?;
-        node.run(dir.path().to_path_buf()).await?;
-
-        let mut events = node.subscribe_events();
-
-        let space = node.create_space("Test Space").await?;
-
-        let docs = node.docs.as_ref().context("docs not created")?;
-        let bob_author = docs.author_create().await?;
-        let bob = crate::space::Member {
-            author_id: bob_author.to_string(),
-            endpoint_id: "bob-endpoint".to_string(),
-            display_name: "Bob".to_string(),
-            joined_at: 0,
-            is_relay: false,
-        };
-        space.put_member(bob_author, &bob).await?;
-
-        let found = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                match events.recv().await {
-                    Ok(AppEvent::MemberChanged { member, .. }) if member.member.display_name == "Bob" => {
-                        return true;
-                    }
-                    Ok(_) => continue,
-                    Err(_) => return false,
-                }
-            }
-        })
-        .await
-        .unwrap_or(false);
-
-        assert!(found, "expected a MemberChanged event with display_name \"Bob\"");
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn create_call_room_emits_new_call_room_for_creator() -> Result<()> {
-        let identity = crate::identity::Identity::new("Alice");
-        let mut node = Node::new(identity);
-        let dir = tempdir().context("failed to create tempdir")?;
-        node.run(dir.path().to_path_buf()).await?;
-
-        let mut events = node.subscribe_events();
-        let space = node.create_space("Test Space").await?;
-        let author = space.author().context("author not created")?;
-        let room = space.create_call_room(&node, author, "voice").await?;
-
-        let found = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                match events.recv().await {
-                    Ok(AppEvent::NewCallRoom { room_id, room_name, .. }) if room_id == room.id => {
-                        return room_name == "voice";
-                    }
-                    Ok(_) => continue,
-                    Err(_) => return false,
-                }
-            }
-        })
-        .await
-        .unwrap_or(false);
-
-        assert!(found, "expected a NewCallRoom event for the creator");
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn leaving_space_tombstones_member_and_emits_member_left_event() -> Result<()> {
-        let identity = crate::identity::Identity::new("Alice");
-        let mut node = Node::new(identity);
-        let dir = tempdir().context("failed to create tempdir")?;
-        node.run(dir.path().to_path_buf()).await?;
-
-        let mut events = node.subscribe_events();
-        let space = node.create_space("Test Space").await?;
-        let author = space.author().context("author not created")?;
-
-        space.leave(author).await?;
-
-        let found = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                match events.recv().await {
-                    Ok(AppEvent::MemberLeft { author_id, .. }) if author_id == author.to_string() => {
-                        return true;
-                    }
-                    Ok(_) => continue,
-                    Err(_) => return false,
-                }
-            }
-        })
-        .await
-        .unwrap_or(false);
-
-        assert!(found, "expected a MemberLeft event for the departing author");
-
-        let members = space.member_cache.lock().await;
-        assert!(members.iter().all(|m| m.author_id != author.to_string()));
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn node_leave_space_removes_it_from_spaces_list() -> Result<()> {
-        let identity = crate::identity::Identity::new("Alice");
-        let mut node = Node::new(identity);
-        let dir = tempdir().context("failed to create tempdir")?;
-        node.run(dir.path().to_path_buf()).await?;
-
-        let space = node.create_space("Test Space").await?;
-        let space_id = space.id();
-
-        node.leave_space(space_id).await?;
-
-        assert!(node.spaces().iter().all(|s| s.id() != space_id));
-        assert!(node.space(space_id).is_err());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn joining_a_known_space_is_idempotent_and_space_events_track_the_registry() -> Result<()> {
-        let identity = crate::identity::Identity::new("Alice");
-        let mut node = Node::new(identity);
-        let dir = tempdir().context("failed to create tempdir")?;
-        node.run(dir.path().to_path_buf()).await?;
-
-        let mut events = node.subscribe_events();
-        let space = node.create_space("Test Space").await?;
-        let space_id = space.id();
-
-        // joining the same space again hands back the registered one, no duplicate
-        let again = node.join_space(space.create_invite().await?).await?;
-        assert_eq!(again.id(), space_id);
-        assert_eq!(node.spaces().len(), 1);
-
-        node.leave_space(space_id).await?;
-
-        let mut added = 0;
-        let mut removed = 0;
-        while let Ok(event) = events.try_recv() {
-            match event {
-                AppEvent::SpaceAdded { space_id: id, ref space_name, .. } if id == space_id => {
-                    assert_eq!(space_name, "Test Space");
-                    added += 1;
-                }
-                AppEvent::SpaceRemoved { space_id: id } if id == space_id => removed += 1,
-                _ => {}
-            }
-        }
-        assert_eq!(added, 1, "create announces the space once; the idempotent join does not");
-        assert_eq!(removed, 1);
-        Ok(())
-    }
-}
+mod tests;

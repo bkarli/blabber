@@ -1,5 +1,6 @@
 mod common;
 
+mod archive_rooms;
 mod blind_key;
 mod call_flow;
 mod call_mesh;

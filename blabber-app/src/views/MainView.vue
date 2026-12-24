@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import SpaceSidebar from '@/components/layout/SpaceSidebar.vue';
 import RoomSidebar from '@/components/layout/RoomSidebar.vue';
 import MemberList from '@/components/layout/MemberList.vue';
@@ -16,11 +16,25 @@ import PxIcon from '@/components/pixel/PxIcon.vue';
 import { api } from '@/lib/tauri';
 
 const route = useRoute();
+const router = useRouter();
 const store = useAppStore();
 const spaceId = computed(() => route.params.spaceId as string | undefined);
 const roomId = computed(() => route.params.roomId as string | undefined);
 
 const membersOpen = ref(true);
+const removedNotice = ref(false);
+
+watch(
+  () => store.removedRoom,
+  (removed) => {
+    if (!removed || removed.roomId !== roomId.value) return;
+    router.replace({ name: 'space', params: { spaceId: removed.spaceId } });
+    removedNotice.value = removed.notice;
+  },
+);
+watch([spaceId, roomId], ([space, room], [oldSpace]) => {
+  if (room || space !== oldSpace) removedNotice.value = false;
+});
 const pending = computed(() => !!spaceId.value && store.isPending(spaceId.value));
 const endpointId = ref<string | null>(null);
 
@@ -84,8 +98,8 @@ watch(
           </div>
           <p class="text-sm text-title">Waiting for the admin to admit this device.</p>
           <p class="max-w-md text-xs text-muted-foreground">
-            This space is end-to-end encrypted. Its admin has to admit every device. Ask them to admit you and to check
-            that the endpoint id they see matches this one:
+            This space is end-to-end encrypted. Its admin has to admit every device. Ask them to admit you and compare
+            the endpoint id they see with this one.
           </p>
           <p v-if="endpointId" class="max-w-md break-all font-mono text-xs text-name">{{ endpointId }}</p>
           <p class="max-w-md text-xs text-muted-foreground">
@@ -95,7 +109,7 @@ watch(
       </template>
 
       <template v-else-if="spaceId && roomId">
-        <ChatHeader :space-id="spaceId" :room-id="roomId" @toggle-members="membersOpen = !membersOpen" />
+        <ChatHeader :key="roomId" :space-id="spaceId" :room-id="roomId" @toggle-members="membersOpen = !membersOpen" />
         <MessageList :space-id="spaceId" :room-id="roomId" />
         <MessageInput :space-id="spaceId" :room-id="roomId" />
       </template>
@@ -103,9 +117,10 @@ watch(
       <template v-else-if="spaceId">
         <div class="flex flex-1 flex-col items-center justify-center gap-3">
           <div v-bind="frameAttrs('avatar')" :style="frameStyle('avatar')" class="px-frame flex h-16 w-16 items-center justify-center">
-            <PxIcon name="message-square" :scale="2" class="text-muted-foreground" />
+            <PxIcon :name="removedNotice ? 'lock' : 'message-square'" :scale="2" class="text-muted-foreground" />
           </div>
-          <p class="text-sm text-muted-foreground">Select a room to start chatting.</p>
+          <p v-if="removedNotice" class="text-sm text-muted-foreground">This private room was removed by the admin.</p>
+          <p v-else class="text-sm text-muted-foreground">Select a room to start chatting.</p>
         </div>
       </template>
 

@@ -67,4 +67,39 @@ pub enum AppEvent {
     CallStateChanged {
         call: Option<CallState>,
     },
+    ArchiveChanged {
+        space_id: Uuid,
+        room_id: Uuid,
+        archive: ArchiveView,
+    },
+    UnlockRequestsChanged {
+        space_id: Uuid,
+    },
+    RoomRemoved {
+        space_id: Uuid,
+        room_id: Uuid,
+    },
+    ArchiveRoomsChanged {
+        space_id: Uuid,
+    },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ArchiveStatus {
+    SettingUp,
+    Failed,
+    Locked,
+    Unlocking { approvals: u32, needed: u32 },
+    Unlocked,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveView {
+    pub status: ArchiveStatus,
+    pub k: u8,
+    pub shareholders: Vec<String>,
+    pub available: usize,
+    pub reopenable: bool,
+    pub fingerprint: Option<String>,
 }

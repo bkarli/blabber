@@ -406,6 +406,22 @@ private let UNIFFI_CALLBACK_UNEXPECTED_ERROR: Int32 = 2
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt8: FfiConverterPrimitive {
+    typealias FfiType = UInt8
+    typealias SwiftType = UInt8
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt8 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: UInt8, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     typealias FfiType = UInt32
     typealias SwiftType = UInt32
@@ -543,6 +559,10 @@ public protocol BlabberClientProtocol: AnyObject, Sendable {
     
     func approveRelay(spaceId: String, endpoint: String, name: String) throws 
     
+    func archiveRooms(spaceId: String) throws  -> [RoomInfoFfi]
+    
+    func createArchiveRoom(spaceId: String, name: String, k: UInt8, shareholders: [String]) throws  -> RoomInfoFfi?
+    
     func createCallRoom(spaceId: String, name: String) throws  -> RoomInfoFfi
     
     func createIdentity(displayName: String, password: String) throws  -> String
@@ -576,6 +596,8 @@ public protocol BlabberClientProtocol: AnyObject, Sendable {
     
     func listMessages(spaceId: String, roomId: String) throws  -> [MessageViewFfi]
     
+    func lockArchive(spaceId: String, roomId: String) throws 
+    
     func login(displayName: String, password: String) throws  -> String
     
     /**
@@ -604,6 +626,8 @@ public protocol BlabberClientProtocol: AnyObject, Sendable {
     
     func rejoinBrokenSpace(spaceId: String) throws  -> SpaceInfoFfi
     
+    func removeArchiveRoom(spaceId: String, roomId: String) throws 
+    
     func removeBrokenSpace(spaceId: String) throws 
     
     func removeDevice(spaceId: String, device: String) throws 
@@ -618,6 +642,8 @@ public protocol BlabberClientProtocol: AnyObject, Sendable {
      * Returns silence when not in a call, or on non-iOS targets. Real-time safe.
      */
     func renderVoiceFrames(count: UInt32)  -> [Float]
+    
+    func requestUnlock(spaceId: String, roomId: String) throws  -> ArchiveStatusFfi
     
     /**
      * Reconnects to every known peer. Call when the app comes back to the
@@ -651,7 +677,11 @@ public protocol BlabberClientProtocol: AnyObject, Sendable {
      */
     func setPushToken(token: String?) 
     
+    func shareUnlock(spaceId: String, requests: [String]) throws  -> [String]
+    
     func snapshot() throws  -> SnapshotFfi
+    
+    func unlockRequests(spaceId: String) throws  -> [UnlockRequestFfi]
     
     /**
      * Whether `password` unlocks the identity, without starting a session.
@@ -739,6 +769,25 @@ open func approveRelay(spaceId: String, endpoint: String, name: String)throws   
         FfiConverterString.lower(name),$0
     )
 }
+}
+    
+open func archiveRooms(spaceId: String)throws  -> [RoomInfoFfi]  {
+    return try  FfiConverterSequenceTypeRoomInfoFfi.lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_archive_rooms(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),$0
+    )
+})
+}
+    
+open func createArchiveRoom(spaceId: String, name: String, k: UInt8, shareholders: [String])throws  -> RoomInfoFfi?  {
+    return try  FfiConverterOptionTypeRoomInfoFfi.lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_create_archive_room(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),
+        FfiConverterString.lower(name),
+        FfiConverterUInt8.lower(k),
+        FfiConverterSequenceString.lower(shareholders),$0
+    )
+})
 }
     
 open func createCallRoom(spaceId: String, name: String)throws  -> RoomInfoFfi  {
@@ -867,6 +916,14 @@ open func listMessages(spaceId: String, roomId: String)throws  -> [MessageViewFf
 })
 }
     
+open func lockArchive(spaceId: String, roomId: String)throws   {try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_lock_archive(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),
+        FfiConverterString.lower(roomId),$0
+    )
+}
+}
+    
 open func login(displayName: String, password: String)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
     uniffi_blabber_ffi_fn_method_blabberclient_login(self.uniffiClonePointer(),
@@ -935,6 +992,14 @@ open func rejoinBrokenSpace(spaceId: String)throws  -> SpaceInfoFfi  {
 })
 }
     
+open func removeArchiveRoom(spaceId: String, roomId: String)throws   {try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_remove_archive_room(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),
+        FfiConverterString.lower(roomId),$0
+    )
+}
+}
+    
 open func removeBrokenSpace(spaceId: String)throws   {try rustCallWithError(FfiConverterTypeBlabberError_lift) {
     uniffi_blabber_ffi_fn_method_blabberclient_remove_broken_space(self.uniffiClonePointer(),
         FfiConverterString.lower(spaceId),$0
@@ -976,6 +1041,15 @@ open func renderVoiceFrames(count: UInt32) -> [Float]  {
     return try!  FfiConverterSequenceFloat.lift(try! rustCall() {
     uniffi_blabber_ffi_fn_method_blabberclient_render_voice_frames(self.uniffiClonePointer(),
         FfiConverterUInt32.lower(count),$0
+    )
+})
+}
+    
+open func requestUnlock(spaceId: String, roomId: String)throws  -> ArchiveStatusFfi  {
+    return try  FfiConverterTypeArchiveStatusFfi_lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_request_unlock(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),
+        FfiConverterString.lower(roomId),$0
     )
 })
 }
@@ -1063,9 +1137,26 @@ open func setPushToken(token: String?)  {try! rustCall() {
 }
 }
     
+open func shareUnlock(spaceId: String, requests: [String])throws  -> [String]  {
+    return try  FfiConverterSequenceString.lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_share_unlock(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),
+        FfiConverterSequenceString.lower(requests),$0
+    )
+})
+}
+    
 open func snapshot()throws  -> SnapshotFfi  {
     return try  FfiConverterTypeSnapshotFfi_lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
     uniffi_blabber_ffi_fn_method_blabberclient_snapshot(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+open func unlockRequests(spaceId: String)throws  -> [UnlockRequestFfi]  {
+    return try  FfiConverterSequenceTypeUnlockRequestFfi.lift(try rustCallWithError(FfiConverterTypeBlabberError_lift) {
+    uniffi_blabber_ffi_fn_method_blabberclient_unlock_requests(self.uniffiClonePointer(),
+        FfiConverterString.lower(spaceId),$0
     )
 })
 }
@@ -1317,6 +1408,108 @@ public func FfiConverterTypeEventListener_lower(_ value: EventListener) -> Unsaf
 }
 
 
+
+
+public struct ArchiveViewFfi {
+    public var status: ArchiveStatusFfi
+    public var k: UInt8
+    public var shareholders: [String]
+    public var available: UInt32
+    public var reopenable: Bool
+    public var fingerprint: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(status: ArchiveStatusFfi, k: UInt8, shareholders: [String], available: UInt32, reopenable: Bool, fingerprint: String?) {
+        self.status = status
+        self.k = k
+        self.shareholders = shareholders
+        self.available = available
+        self.reopenable = reopenable
+        self.fingerprint = fingerprint
+    }
+}
+
+#if compiler(>=6)
+extension ArchiveViewFfi: Sendable {}
+#endif
+
+
+extension ArchiveViewFfi: Equatable, Hashable {
+    public static func ==(lhs: ArchiveViewFfi, rhs: ArchiveViewFfi) -> Bool {
+        if lhs.status != rhs.status {
+            return false
+        }
+        if lhs.k != rhs.k {
+            return false
+        }
+        if lhs.shareholders != rhs.shareholders {
+            return false
+        }
+        if lhs.available != rhs.available {
+            return false
+        }
+        if lhs.reopenable != rhs.reopenable {
+            return false
+        }
+        if lhs.fingerprint != rhs.fingerprint {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(status)
+        hasher.combine(k)
+        hasher.combine(shareholders)
+        hasher.combine(available)
+        hasher.combine(reopenable)
+        hasher.combine(fingerprint)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeArchiveViewFfi: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ArchiveViewFfi {
+        return
+            try ArchiveViewFfi(
+                status: FfiConverterTypeArchiveStatusFfi.read(from: &buf), 
+                k: FfiConverterUInt8.read(from: &buf), 
+                shareholders: FfiConverterSequenceString.read(from: &buf), 
+                available: FfiConverterUInt32.read(from: &buf), 
+                reopenable: FfiConverterBool.read(from: &buf), 
+                fingerprint: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ArchiveViewFfi, into buf: inout [UInt8]) {
+        FfiConverterTypeArchiveStatusFfi.write(value.status, into: &buf)
+        FfiConverterUInt8.write(value.k, into: &buf)
+        FfiConverterSequenceString.write(value.shareholders, into: &buf)
+        FfiConverterUInt32.write(value.available, into: &buf)
+        FfiConverterBool.write(value.reopenable, into: &buf)
+        FfiConverterOptionString.write(value.fingerprint, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeArchiveViewFfi_lift(_ buf: RustBuffer) throws -> ArchiveViewFfi {
+    return try FfiConverterTypeArchiveViewFfi.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeArchiveViewFfi_lower(_ value: ArchiveViewFfi) -> RustBuffer {
+    return FfiConverterTypeArchiveViewFfi.lower(value)
+}
 
 
 public struct BrokenSpaceFfi {
@@ -2041,13 +2234,14 @@ public struct SpaceSnapshotFfi {
     public var participants: [String: [String]]
     public var admin: String?
     public var device: String?
+    public var archives: [String: ArchiveViewFfi]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(id: String, name: String, rooms: [RoomInfoFfi], callRooms: [RoomInfoFfi], members: [MemberViewFfi], 
         /**
          * room_id (string) -> endpoint ids currently in that call room.
-         */participants: [String: [String]], admin: String?, device: String?) {
+         */participants: [String: [String]], admin: String?, device: String?, archives: [String: ArchiveViewFfi]) {
         self.id = id
         self.name = name
         self.rooms = rooms
@@ -2056,6 +2250,7 @@ public struct SpaceSnapshotFfi {
         self.participants = participants
         self.admin = admin
         self.device = device
+        self.archives = archives
     }
 }
 
@@ -2090,6 +2285,9 @@ extension SpaceSnapshotFfi: Equatable, Hashable {
         if lhs.device != rhs.device {
             return false
         }
+        if lhs.archives != rhs.archives {
+            return false
+        }
         return true
     }
 
@@ -2102,6 +2300,7 @@ extension SpaceSnapshotFfi: Equatable, Hashable {
         hasher.combine(participants)
         hasher.combine(admin)
         hasher.combine(device)
+        hasher.combine(archives)
     }
 }
 
@@ -2121,7 +2320,8 @@ public struct FfiConverterTypeSpaceSnapshotFfi: FfiConverterRustBuffer {
                 members: FfiConverterSequenceTypeMemberViewFfi.read(from: &buf), 
                 participants: FfiConverterDictionaryStringSequenceString.read(from: &buf), 
                 admin: FfiConverterOptionString.read(from: &buf), 
-                device: FfiConverterOptionString.read(from: &buf)
+                device: FfiConverterOptionString.read(from: &buf), 
+                archives: FfiConverterDictionaryStringTypeArchiveViewFfi.read(from: &buf)
         )
     }
 
@@ -2134,6 +2334,7 @@ public struct FfiConverterTypeSpaceSnapshotFfi: FfiConverterRustBuffer {
         FfiConverterDictionaryStringSequenceString.write(value.participants, into: &buf)
         FfiConverterOptionString.write(value.admin, into: &buf)
         FfiConverterOptionString.write(value.device, into: &buf)
+        FfiConverterDictionaryStringTypeArchiveViewFfi.write(value.archives, into: &buf)
     }
 }
 
@@ -2150,6 +2351,100 @@ public func FfiConverterTypeSpaceSnapshotFfi_lift(_ buf: RustBuffer) throws -> S
 #endif
 public func FfiConverterTypeSpaceSnapshotFfi_lower(_ value: SpaceSnapshotFfi) -> RustBuffer {
     return FfiConverterTypeSpaceSnapshotFfi.lower(value)
+}
+
+
+public struct UnlockRequestFfi {
+    public var request: String
+    public var roomId: String
+    public var device: String
+    public var displayName: String
+    public var receivedAt: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(request: String, roomId: String, device: String, displayName: String, receivedAt: UInt64) {
+        self.request = request
+        self.roomId = roomId
+        self.device = device
+        self.displayName = displayName
+        self.receivedAt = receivedAt
+    }
+}
+
+#if compiler(>=6)
+extension UnlockRequestFfi: Sendable {}
+#endif
+
+
+extension UnlockRequestFfi: Equatable, Hashable {
+    public static func ==(lhs: UnlockRequestFfi, rhs: UnlockRequestFfi) -> Bool {
+        if lhs.request != rhs.request {
+            return false
+        }
+        if lhs.roomId != rhs.roomId {
+            return false
+        }
+        if lhs.device != rhs.device {
+            return false
+        }
+        if lhs.displayName != rhs.displayName {
+            return false
+        }
+        if lhs.receivedAt != rhs.receivedAt {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(request)
+        hasher.combine(roomId)
+        hasher.combine(device)
+        hasher.combine(displayName)
+        hasher.combine(receivedAt)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeUnlockRequestFfi: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UnlockRequestFfi {
+        return
+            try UnlockRequestFfi(
+                request: FfiConverterString.read(from: &buf), 
+                roomId: FfiConverterString.read(from: &buf), 
+                device: FfiConverterString.read(from: &buf), 
+                displayName: FfiConverterString.read(from: &buf), 
+                receivedAt: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: UnlockRequestFfi, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.request, into: &buf)
+        FfiConverterString.write(value.roomId, into: &buf)
+        FfiConverterString.write(value.device, into: &buf)
+        FfiConverterString.write(value.displayName, into: &buf)
+        FfiConverterUInt64.write(value.receivedAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUnlockRequestFfi_lift(_ buf: RustBuffer) throws -> UnlockRequestFfi {
+    return try FfiConverterTypeUnlockRequestFfi.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUnlockRequestFfi_lower(_ value: UnlockRequestFfi) -> RustBuffer {
+    return FfiConverterTypeUnlockRequestFfi.lower(value)
 }
 
 // Note that we don't yet support `indirect` for enums.
@@ -2182,6 +2477,14 @@ public enum AppEventFfi {
     case spaceRemoved(spaceId: String
     )
     case callStateChanged(call: CallStateFfi?
+    )
+    case archiveChanged(spaceId: String, roomId: String, archive: ArchiveViewFfi
+    )
+    case unlockRequestsChanged(spaceId: String
+    )
+    case roomRemoved(spaceId: String, roomId: String
+    )
+    case archiveRoomsChanged(spaceId: String
     )
     /**
      * Core cued a sound effect (e.g. "call-join"); the app plays it natively.
@@ -2245,7 +2548,19 @@ public struct FfiConverterTypeAppEventFfi: FfiConverterRustBuffer {
         case 13: return .callStateChanged(call: try FfiConverterOptionTypeCallStateFfi.read(from: &buf)
         )
         
-        case 14: return .soundEffect(name: try FfiConverterString.read(from: &buf)
+        case 14: return .archiveChanged(spaceId: try FfiConverterString.read(from: &buf), roomId: try FfiConverterString.read(from: &buf), archive: try FfiConverterTypeArchiveViewFfi.read(from: &buf)
+        )
+        
+        case 15: return .unlockRequestsChanged(spaceId: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 16: return .roomRemoved(spaceId: try FfiConverterString.read(from: &buf), roomId: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 17: return .archiveRoomsChanged(spaceId: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 18: return .soundEffect(name: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -2338,8 +2653,31 @@ public struct FfiConverterTypeAppEventFfi: FfiConverterRustBuffer {
             FfiConverterOptionTypeCallStateFfi.write(call, into: &buf)
             
         
-        case let .soundEffect(name):
+        case let .archiveChanged(spaceId,roomId,archive):
             writeInt(&buf, Int32(14))
+            FfiConverterString.write(spaceId, into: &buf)
+            FfiConverterString.write(roomId, into: &buf)
+            FfiConverterTypeArchiveViewFfi.write(archive, into: &buf)
+            
+        
+        case let .unlockRequestsChanged(spaceId):
+            writeInt(&buf, Int32(15))
+            FfiConverterString.write(spaceId, into: &buf)
+            
+        
+        case let .roomRemoved(spaceId,roomId):
+            writeInt(&buf, Int32(16))
+            FfiConverterString.write(spaceId, into: &buf)
+            FfiConverterString.write(roomId, into: &buf)
+            
+        
+        case let .archiveRoomsChanged(spaceId):
+            writeInt(&buf, Int32(17))
+            FfiConverterString.write(spaceId, into: &buf)
+            
+        
+        case let .soundEffect(name):
+            writeInt(&buf, Int32(18))
             FfiConverterString.write(name, into: &buf)
             
         }
@@ -2363,6 +2701,101 @@ public func FfiConverterTypeAppEventFfi_lower(_ value: AppEventFfi) -> RustBuffe
 
 
 extension AppEventFfi: Equatable, Hashable {}
+
+
+
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum ArchiveStatusFfi {
+    
+    case settingUp
+    case failed
+    case locked
+    case unlocking(approvals: UInt32, needed: UInt32
+    )
+    case unlocked
+}
+
+
+#if compiler(>=6)
+extension ArchiveStatusFfi: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeArchiveStatusFfi: FfiConverterRustBuffer {
+    typealias SwiftType = ArchiveStatusFfi
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ArchiveStatusFfi {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .settingUp
+        
+        case 2: return .failed
+        
+        case 3: return .locked
+        
+        case 4: return .unlocking(approvals: try FfiConverterUInt32.read(from: &buf), needed: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 5: return .unlocked
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ArchiveStatusFfi, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .settingUp:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .failed:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .locked:
+            writeInt(&buf, Int32(3))
+        
+        
+        case let .unlocking(approvals,needed):
+            writeInt(&buf, Int32(4))
+            FfiConverterUInt32.write(approvals, into: &buf)
+            FfiConverterUInt32.write(needed, into: &buf)
+            
+        
+        case .unlocked:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeArchiveStatusFfi_lift(_ buf: RustBuffer) throws -> ArchiveStatusFfi {
+    return try FfiConverterTypeArchiveStatusFfi.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeArchiveStatusFfi_lower(_ value: ArchiveStatusFfi) -> RustBuffer {
+    return FfiConverterTypeArchiveStatusFfi.lower(value)
+}
+
+
+extension ArchiveStatusFfi: Equatable, Hashable {}
 
 
 
@@ -2694,6 +3127,30 @@ fileprivate struct FfiConverterOptionTypeCallStateFfi: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeRoomInfoFfi: FfiConverterRustBuffer {
+    typealias SwiftType = RoomInfoFfi?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeRoomInfoFfi.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeRoomInfoFfi.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceFloat: FfiConverterRustBuffer {
     typealias SwiftType = [Float]
 
@@ -2894,6 +3351,57 @@ fileprivate struct FfiConverterSequenceTypeSpaceSnapshotFfi: FfiConverterRustBuf
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeUnlockRequestFfi: FfiConverterRustBuffer {
+    typealias SwiftType = [UnlockRequestFfi]
+
+    public static func write(_ value: [UnlockRequestFfi], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeUnlockRequestFfi.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UnlockRequestFfi] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UnlockRequestFfi]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeUnlockRequestFfi.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterDictionaryStringTypeArchiveViewFfi: FfiConverterRustBuffer {
+    public static func write(_ value: [String: ArchiveViewFfi], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for (key, value) in value {
+            FfiConverterString.write(key, into: &buf)
+            FfiConverterTypeArchiveViewFfi.write(value, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String: ArchiveViewFfi] {
+        let len: Int32 = try readInt(&buf)
+        var dict = [String: ArchiveViewFfi]()
+        dict.reserveCapacity(Int(len))
+        for _ in 0..<len {
+            let key = try FfiConverterString.read(from: &buf)
+            let value = try FfiConverterTypeArchiveViewFfi.read(from: &buf)
+            dict[key] = value
+        }
+        return dict
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterDictionaryStringSequenceString: FfiConverterRustBuffer {
     public static func write(_ value: [String: [String]], into buf: inout [UInt8]) {
         let len = Int32(value.count)
@@ -2936,6 +3444,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_approve_relay() != 11031) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_archive_rooms() != 59366) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_create_archive_room() != 51071) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_create_call_room() != 7329) {
@@ -2983,6 +3497,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_blabber_ffi_checksum_method_blabberclient_list_messages() != 7602) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_lock_archive() != 19901) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_login() != 45463) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3004,6 +3521,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_blabber_ffi_checksum_method_blabberclient_rejoin_broken_space() != 45499) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_remove_archive_room() != 12705) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_remove_broken_space() != 10772) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3017,6 +3537,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_render_voice_frames() != 28266) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_request_unlock() != 3496) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_resync() != 27673) {
@@ -3043,7 +3566,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_blabber_ffi_checksum_method_blabberclient_set_push_token() != 46342) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_share_unlock() != 56824) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_snapshot() != 46827) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_blabber_ffi_checksum_method_blabberclient_unlock_requests() != 53198) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_blabber_ffi_checksum_method_blabberclient_verify_password() != 47477) {

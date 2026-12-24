@@ -80,11 +80,11 @@ async function copyInvite() {
         </div>
         <p v-if="approved || copied" class="text-sm text-muted-foreground">
           <template v-if="approved">Approved.</template>
-          <template v-if="copied">The root node invite is on the clipboard: add it to the root node's config.</template>
+          <template v-if="copied">Root node invite copied, add it to the root node's config.</template>
         </p>
         <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
         <div class="flex justify-end gap-2">
-          <PxButton frame="ghostbutton" :disabled="busy" @click="copyInvite">Copy root node invite</PxButton>
+          <PxButton :disabled="busy" @click="copyInvite">Copy root node invite</PxButton>
           <PxButton v-if="!approved" :disabled="busy" @click="approve">{{ busy ? 'Approving...' : 'Approve and copy invite' }}</PxButton>
         </div>
       </div>
