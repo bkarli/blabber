@@ -473,3 +473,41 @@ async fn relays_and_handovers_are_refused_for_the_wrong_devices() -> Result<()> 
     admin.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn opening_the_group_downloads_only_join_records_through_iroh_docs() -> Result<()> {
+    let admin = admin().await?;
+    let policy = admin.doc.get_download_policy().await?;
+    assert_eq!(policy, DownloadPolicy::NothingExcept(vec![FilterKind::Prefix(JOIN_PREFIX.as_bytes().to_vec().into())]));
+    admin.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_join_record_whose_entry_claims_another_size_than_its_blob_is_skipped() -> Result<()> {
+    let admin = admin().await?;
+    let signer = iroh::SecretKey::generate();
+    let identity = *signer.public().as_bytes();
+    let (honest, honest_author) = new_device();
+    let entry = joined_entry(&admin, &honest_author, &signer, identity, "Bob").await?.context("no entry")?;
+    assert!(entry.content_len() <= MAX_JOIN_BYTES);
+    let mut liars = Vec::new();
+    for over in [true, false] {
+        let (liar, liar_author) = new_device();
+        admin.node.docs.as_ref().unwrap().author_import(liar_author).await?;
+        let signature = signer.sign(&join_message(admin.space, liar, &identity, "Bob")).to_bytes().to_vec();
+        let bytes = postcard::to_allocvec(&JoinRecord { display_name: "Bob".into(), identity, signature })?;
+        let len = bytes.len() as u64;
+        let claim = if over { len + 1 } else { len - 1 };
+        assert!(claim > 0 && claim <= MAX_JOIN_BYTES);
+        let hash = admin.blobs.blobs().add_bytes(bytes).await?.hash;
+        admin.doc.set_hash(liar, format!("{JOIN_PREFIX}{liar}"), hash, claim).await?;
+        liars.push(liar);
+    }
+    let devices: Vec<String> = admin.requests().await?.into_iter().map(|request| request.device).collect();
+    assert!(devices.contains(&honest.to_string()), "the honest record is listed: {devices:?}");
+    assert!(!devices.contains(&liars[0].to_string()), "a record whose entry claims more than its blob holds is skipped");
+    assert!(!devices.contains(&liars[1].to_string()), "a record whose entry claims less than its blob holds is skipped");
+    admin.close().await;
+    Ok(())
+}

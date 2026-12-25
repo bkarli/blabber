@@ -68,6 +68,106 @@ fn output_feed_upmixes_and_accounts_taken_chunks() {
     assert_eq!(max_request.load(Ordering::Relaxed), 600);
 }
 
+const MISSING: &str = "blabber-test-no-such-device";
+
+struct Constant {
+    level: f32,
+    chunks_left: Option<usize>,
+}
+
+impl MixSource for Constant {
+    fn mix_into(&mut self, out: &mut [f32]) {
+        for sample in out.iter_mut() {
+            *sample += self.level;
+        }
+        if let Some(left) = self.chunks_left.as_mut() {
+            *left = left.saturating_sub(1);
+        }
+    }
+
+    fn is_finished(&self) -> bool {
+        self.chunks_left == Some(0)
+    }
+}
+
+fn voices_of(sources: Vec<Constant>) -> VoiceList {
+    Arc::new(Mutex::new(sources.into_iter().enumerate().map(|(i, s)| (i as u64, Box::new(s) as Box<dyn MixSource>)).collect()))
+}
+
+#[test]
+fn mix_tick_sums_and_limits_the_voices_and_drops_the_finished_ones() {
+    let voices = voices_of(vec![
+        Constant { level: 0.5, chunks_left: Some(1) },
+        Constant { level: 0.5, chunks_left: None },
+    ]);
+    let (queued, max_request) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let mut chunks = Vec::new();
+    mix_tick(&voices, &queued, &max_request, |c| chunks.push(c));
+    assert_eq!(chunks.len(), OUTPUT_QUEUE_MIN_TARGET / MIX_CHUNK_SAMPLES);
+    assert!(chunks[0].iter().all(|&s| s > 0.8 && s < 1.0), "two voices at 0.5 must be summed and limited: {}", chunks[0][0]);
+    assert!(chunks[1..].iter().flatten().all(|&s| s == 0.5));
+    let left: Vec<u64> = voices.lock().unwrap().iter().map(|(id, _)| *id).collect();
+    assert_eq!(left, [1]);
+}
+
+#[test]
+fn dropping_a_voice_handle_removes_only_its_own_voice() {
+    let voices = voices_of(vec![
+        Constant { level: 0.1, chunks_left: None },
+        Constant { level: 0.2, chunks_left: None },
+    ]);
+    drop(VoiceHandle { id: 0, voices: voices.clone() });
+    let left: Vec<u64> = voices.lock().unwrap().iter().map(|(id, _)| *id).collect();
+    assert_eq!(left, [1]);
+}
+
+#[test]
+fn a_missing_output_device_refuses_new_voices_and_is_remembered() {
+    let output = Output::new();
+    assert!(output.set_device(Some(MISSING.into())).is_err());
+    assert_eq!(output.device(), Some(MISSING.into()));
+    assert!(output.register_voice(Constant { level: 0.1, chunks_left: None }).is_err());
+    assert!(output.play_once(Constant { level: 0.1, chunks_left: Some(1) }).is_err());
+    assert!(output.voices.lock().unwrap().is_empty());
+    assert!(output.state.lock().unwrap().engine.is_none());
+}
+
+fn deviceless_thread(voices: VoiceList) -> (std::sync::mpsc::Sender<OutputCommand>, std::sync::mpsc::Receiver<()>) {
+    let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        output_thread_main(voices, Some(MISSING.into()), cmd_rx, ready_tx);
+        let _ = done_tx.send(());
+    });
+    assert!(ready_rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap().is_err());
+    (cmd_tx, done_rx)
+}
+
+#[test]
+fn the_output_thread_reports_a_missing_device_and_still_obeys_its_commands() {
+    let (cmd_tx, done) = deviceless_thread(no_voices());
+    cmd_tx.send(OutputCommand::SetDevice(Some(MISSING.into()))).unwrap();
+    assert!(done.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "the thread stopped before it was told to");
+    cmd_tx.send(OutputCommand::Shutdown).unwrap();
+    assert!(done.recv_timeout(std::time::Duration::from_secs(30)).is_ok(), "the thread ignored its shutdown");
+}
+
+#[test]
+#[ignore]
+fn a_one_shot_voice_finishes_while_no_output_stream_is_open() {
+    let voices = no_voices();
+    let (cmd_tx, _done) = deviceless_thread(voices.clone());
+    voices.lock().unwrap().push((0, Box::new(Constant { level: 0.1, chunks_left: Some(1) })));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !voices.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let left = voices.lock().unwrap().len();
+    cmd_tx.send(OutputCommand::Shutdown).unwrap();
+    assert_eq!(left, 0, "without an output stream the mixer never runs, so the voice list only grows");
+}
+
 /// End-to-end playout simulation, the guard for audible call quality. Runs
 /// the real mixer tick, output feed and peer jitter buffer on a simulated
 /// clock: a sender's mic delivers bursts, packets arrive with network

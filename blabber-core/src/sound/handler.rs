@@ -195,3 +195,6 @@ impl Default for SoundHandler {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests;

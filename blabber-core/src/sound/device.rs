@@ -41,3 +41,6 @@ pub fn find_input_device(host: &cpal::Host, name: &Option<String>) -> Result<cpa
             .ok_or_else(|| anyhow!("no default input device available")),
     }
 }
+
+#[cfg(test)]
+mod tests;

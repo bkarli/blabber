@@ -122,3 +122,24 @@ async fn redialling_the_members_doc_catches_up_every_doc() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn resync_reconnects_a_room_whose_link_was_lost_while_the_members_doc_stayed_live() -> Result<()> {
+    let pair = connected_pair("RoomOnly").await?;
+    pair.room_b.messages.leave().await?;
+    pair.room_b.media.leave().await?;
+
+    let author_a = pair.space_a.author().unwrap();
+    pair.room_a.send_message(author_a, "while the room was cut").await?;
+    assert!(
+        !has_message(&pair.room_b, "while the room was cut", 3_000).await,
+        "the cut didn't hold: B got the message without reconnecting"
+    );
+
+    pair.node_b.resync().await;
+    assert!(
+        has_message(&pair.room_b, "while the room was cut", 15_000).await,
+        "resync never dialled the room's own docs"
+    );
+    Ok(())
+}

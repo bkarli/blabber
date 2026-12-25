@@ -1495,3 +1495,419 @@ async fn reopening_reads_no_message_that_was_already_delivered() -> Result<()> {
     assert!(group[1].transport()?.reads() >= 1);
     Ok(())
 }
+
+async fn wait_halted(transport: &FsTransport) -> Result<bool> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+    while transport.halted().await.is_none() {
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(false);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(true)
+}
+
+#[tokio::test]
+async fn a_halted_transport_refuses_create_even_once_welcomed() -> Result<()> {
+    let group = opened(&["admin"]).await?;
+    let transport = group[0].transport()?;
+    transport.create().await?;
+    transport.create().await?;
+    let author = group[0].author;
+    group[0].doc.set_bytes(author, message_key(author, 5), b"from another copy".to_vec()).await?;
+    assert!(wait_halted(transport).await?, "a foreign own entry did not stop the transport");
+    assert!(transport.create().await.is_err(), "a stopped transport accepted create");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_send_cancelled_during_its_save_is_handed_out_and_published_by_the_next_tick() -> Result<()> {
+    let mut group = opened(&["admin"]).await?;
+    group[0].transport()?.create().await?;
+    let author = group[0].author;
+    let mut cancelled = None;
+    for i in 0..20u64 {
+        let text = format!("try-{i}");
+        let next = max_seq(&group[0].doc, author).await? + 1;
+        if tokio::time::timeout(Duration::ZERO, group[0].transport()?.send(text.as_bytes())).await.is_ok() {
+            continue;
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while group[0].doc.get_exact(author, message_key(author, next), false).await?.is_none() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        if group[0].doc.get_exact(author, message_key(author, next), false).await?.is_some() {
+            cancelled = Some((next, text));
+            break;
+        }
+    }
+    let (seq, text) = cancelled.context("no send was ever cancelled while its save was running")?;
+    assert!(group[0].wait_for(&text, 20).await, "the echo of a send whose save was cancelled was never handed out");
+    assert!(group[0].doc.get_exact(author, message_key(author, seq), false).await?.is_some(), "the cancelled send was never published");
+    assert!(group[0].transport()?.halted().await.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_own_bundle_completed_after_the_watcher_parked_it_still_stops_the_transport() -> Result<()> {
+    let group = opened(&["admin"]).await?;
+    let author = group[0].author;
+    super::TEST_LIFETIME.with(|lifetime| lifetime.set(Some(60 * 60 * 24)));
+    let foreign = FsGroup::new(member_of(author), member_of(author)).map(|group| group.bundle().clone());
+    super::TEST_LIFETIME.with(|lifetime| lifetime.set(None));
+    let foreign = postcard::to_allocvec(&foreign?)?;
+    let hash = iroh_blobs::Hash::new(&foreign);
+    group[0].doc.set_hash(author, bundle_key(author), hash, foreign.len() as u64).await?;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(group[0].transport()?.halted().await.is_none(), "an own bundle entry without content stopped the transport");
+    group[0].node.blobs.as_ref().context("blobs")?.blobs().add_bytes(foreign).await?;
+    assert!(wait_halted(group[0].transport()?).await?, "a different own bundle completed locally went unnoticed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_tick_renews_and_publishes_a_bundle_that_expires_soon() -> Result<()> {
+    use p2panda_encryption::traits::KeyBundle;
+    super::TEST_LIFETIME.with(|lifetime| lifetime.set(Some(60 * 60 * 24)));
+    let group = opened(&["admin"]).await?;
+    let first = own_bundle(&group[0]).await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let renewed = loop {
+        let current = own_bundle(&group[0]).await?;
+        if current != first {
+            break current;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "a bundle expiring within the renewal window was never renewed");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    super::TEST_LIFETIME.with(|lifetime| lifetime.set(None));
+    assert_eq!(renewed.identity_key(), first.identity_key());
+    assert!(renewed.lifetime().not_after() > first.lifetime().not_after(), "the renewed bundle does not expire later");
+    assert!(group[0].transport()?.halted().await.is_none(), "renewing on the tick stopped the transport");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_own_bundle_seen_while_running_is_replaced_instead_of_stopping_the_transport() -> Result<()> {
+    let group = opened(&["admin"]).await?;
+    let author = group[0].author;
+    let old = own_bundle(&group[0]).await?;
+    let renewed = group[0].transport()?.renew_now().await?;
+    assert_eq!(own_bundle(&group[0]).await?, renewed);
+    group[0].doc.set_bytes(author, bundle_key(author), postcard::to_allocvec(&old)?).await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+    while own_bundle(&group[0]).await? != renewed {
+        assert!(tokio::time::Instant::now() < deadline, "the current bundle was never published again over the older one");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(group[0].transport()?.halted().await.is_none(), "an older own bundle stopped the transport");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refeed_reads_no_message_that_was_already_delivered() -> Result<()> {
+    let mut group = admitted(&["admin", "bob"]).await?;
+    for i in 0..30 {
+        group[0].transport()?.send(format!("m{i}").as_bytes()).await?;
+    }
+    assert!(group[1].wait_for("m29", WAIT).await, "bob never read the messages");
+    group[1].ack_all().await?;
+    let before = group[1].transport()?.reads();
+    group[1].lock_dir(true)?;
+    group[0].transport()?.send(b"while-locked").await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+    while group[1].transport()?.reads() == before && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let read = group[1].transport()?.reads() > before;
+    group[1].transport()?.saves().await;
+    group[1].lock_dir(false)?;
+    assert!(read, "bob never read the message sent while his state was locked");
+    assert!(group[1].wait_for("while-locked", WAIT).await, "the message was lost after the failed save");
+    let reads = group[1].transport()?.reads() - before;
+    assert!(reads < 15, "the refeed after a failed save read {reads} message blobs, most of them already delivered");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_admin_ignores_a_renewed_bundle_of_a_removed_device() -> Result<()> {
+    let group = admitted(&["admin", "bob", "carol"]).await?;
+    let (bob, carol) = (group[1].author, group[2].author);
+    group[0].transport()?.remove(bob).await?;
+    let renewed_bob = group[1].transport()?.renew_now().await?;
+    let blobs = group[0].node.blobs.clone().context("blobs")?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+    let mut round = 0;
+    loop {
+        let entry = group[0].doc.get_exact(bob, bundle_key(bob), false).await?;
+        let found = match entry {
+            Some(entry) => read_bundle(&blobs, &entry).await.map(|(_, bundle)| bundle),
+            None => None,
+        };
+        if found.as_ref() == Some(&renewed_bob) {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "the removed device's renewed bundle never reached the admin");
+        round += 1;
+        if round % 5 == 0 {
+            group[0].resync().await?;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let renewed_carol = group[2].transport()?.renew_now().await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+    while group[0].transport()?.registered_bundle(carol).await.as_ref() != Some(&renewed_carol) {
+        assert!(tokio::time::Instant::now() < deadline, "the admin never registered the current member's renewed bundle");
+        round += 1;
+        if round % 5 == 0 {
+            group[0].resync().await?;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    assert_ne!(group[0].transport()?.registered_bundle(bob).await, Some(renewed_bob), "the admin registered a removed device's bundle");
+    Ok(())
+}
+
+async fn reads_settled(peer: &Peer, before: u64) -> Result<u64> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+    let mut round = 0;
+    while peer.transport()?.reads() == before {
+        assert!(tokio::time::Instant::now() < deadline, "the admin never read the entry of a sender it does not know");
+        round += 1;
+        if round % 10 == 0 {
+            peer.resync().await?;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let mut reads = peer.transport()?.reads();
+    loop {
+        tokio::time::sleep(Duration::from_secs(11)).await;
+        let now = peer.transport()?.reads();
+        if now == reads {
+            return Ok(reads);
+        }
+        assert!(tokio::time::Instant::now() < deadline, "the admin kept reading entries");
+        reads = now;
+    }
+}
+
+#[tokio::test]
+async fn an_add_hands_on_the_refeed_an_earlier_add_left_for_an_ignored_sender() -> Result<()> {
+    let mut group = opened(&["admin", "bob", "carol"]).await?;
+    group[0].transport()?.create().await?;
+    let (bob, carol) = (group[1].author, group[2].author);
+    let blobs = group[0].node.blobs.clone().context("blobs")?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+    let mut round = 0u32;
+    for member in [bob, carol] {
+        loop {
+            let readable = match group[0].doc.get_exact(member, bundle_key(member), false).await? {
+                Some(entry) => read_bundle(&blobs, &entry).await.is_some(),
+                None => false,
+            };
+            if readable {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "a member's bundle never reached the admin");
+            round += 1;
+            if round % 10 == 1 {
+                group[0].resync().await?;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+    group[1].close().await;
+    group[2].close().await;
+    let message = FsGroup::new(member_of(bob), member_of(bob))?.create()?;
+    let before = group[0].transport()?.reads();
+    group[1].doc.set_bytes(bob, message_key(bob, message.seq), postcard::to_allocvec(&message)?).await?;
+    let ignored = reads_settled(&group[0], before).await?;
+    group[0].transport()?.add(bob).await?;
+    group[0].transport()?.add(carol).await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while group[0].transport()?.reads() == ignored {
+        assert!(tokio::time::Instant::now() < deadline, "the refeed the first add left was lost by the second add");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiting_for_a_bundle_returns_once_it_arrives() -> Result<()> {
+    let group = opened(&["admin"]).await?;
+    let member = group[0].node.docs.as_ref().context("docs")?.author_create().await?;
+    let bundle = postcard::to_allocvec(FsGroup::new(member_of(member), member_of(group[0].admin))?.bundle())?;
+    let doc = group[0].doc.clone();
+    let writer = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        doc.set_bytes(member, bundle_key(member), bundle).await
+    });
+    let waited = group[0].transport()?.wait_for_bundle(member).await;
+    writer.await??;
+    assert!(waited.is_ok(), "waiting for a bundle that arrived five seconds later failed: {waited:?}");
+    Ok(())
+}
+
+async fn plant_junk(group: &[Peer], writers: usize, per_writer: u64, below: Option<AuthorId>) -> Result<Vec<AuthorId>> {
+    let docs = group[0].node.docs.clone().context("docs")?;
+    let mut planted = Vec::new();
+    while planted.len() < writers {
+        let junk = docs.author_create().await?;
+        if below.is_some_and(|below| junk.to_string() >= below.to_string()) {
+            continue;
+        }
+        for seq in 0..per_writer {
+            let hash = iroh_blobs::Hash::new(format!("junk {junk} {seq}").as_bytes());
+            group[0].doc.set_hash(junk, message_key(junk, seq), hash, 100).await?;
+        }
+        planted.push(junk);
+    }
+    let total = writers * per_writer as usize;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+    let mut round = 0;
+    loop {
+        let entries = group[1].doc.get_many(iroh_docs::store::Query::key_prefix("fsm/")).await?;
+        let entries: Vec<_> = n0_future::StreamExt::collect(entries).await;
+        let mut synced = 0;
+        for entry in entries {
+            if planted.contains(&entry?.author()) {
+                synced += 1;
+            }
+        }
+        if synced >= total {
+            return Ok(planted);
+        }
+        assert!(tokio::time::Instant::now() < deadline, "the junk never synced");
+        round += 1;
+        if round % 10 == 0 {
+            group[1].resync().await?;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+#[tokio::test]
+async fn one_writers_backlog_of_junk_does_not_hold_back_another_writers_entry() -> Result<()> {
+    let group = bob_fetching_only_through_the_transport().await?;
+    let junk = plant_junk(&group, 1, 96, None).await?[0];
+    let writer = loop {
+        let candidate = group[0].node.docs.as_ref().context("docs")?.author_create().await?;
+        if candidate.to_string() > junk.to_string() {
+            break candidate;
+        }
+    };
+    let data = b"an honest entry behind a backlog".to_vec();
+    let hash = group[0].node.blobs.as_ref().context("blobs")?.blobs().add_bytes(data.clone()).await?.hash;
+    group[0].doc.set_hash(writer, message_key(writer, 0), hash, data.len() as u64).await?;
+    let blobs = group[1].node.blobs.clone().context("blobs")?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+    let mut round = 0;
+    while !matches!(blobs.blobs().status(hash).await?, iroh_blobs::api::proto::BlobStatus::Complete { .. }) {
+        assert!(tokio::time::Instant::now() < deadline, "one writer's junk backlog kept another writer's entry from being fetched");
+        round += 1;
+        if round % 10 == 0 {
+            group[1].resync().await?;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_members_message_is_fetched_before_junk_from_many_other_writers() -> Result<()> {
+    let mut group = admitted(&["admin", "bob", "carol"]).await?;
+    group[1].doc.set_download_policy(DownloadPolicy::NothingExcept(vec![])).await?;
+    plant_junk(&group, 96, 1, Some(group[2].author)).await?;
+    group[2].transport()?.send(b"from carol behind the junk").await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(50);
+    let mut round = 0;
+    while !group[1].wait_for("from carol behind the junk", 1).await {
+        assert!(tokio::time::Instant::now() < deadline, "junk from writers outside the group kept a member's message from being fetched");
+        round += 1;
+        if round % 10 == 0 {
+            group[1].resync().await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_data_is_fetched_from_the_peers_the_owner_named() -> Result<()> {
+    let group = bob_fetching_only_through_the_transport().await?;
+    let (holder, _holder_dir) = started("holder").await?;
+    let data = b"held only by a named peer".to_vec();
+    let hash = holder.blobs.as_ref().context("blobs")?.blobs().add_bytes(data.clone()).await?.hash;
+    let writer = group[0].node.docs.as_ref().context("docs")?.author_create().await?;
+    group[0].doc.set_hash(writer, message_key(writer, 0), hash, data.len() as u64).await?;
+    wait_for_entry(&group, writer).await?;
+    group[1].transport()?.set_peers(vec![holder.endpoint.as_ref().context("endpoint")?.id()]);
+    wait_until_complete(&group, hash, "data held only by a named peer was never fetched").await
+}
+
+async fn max_seq(doc: &Doc, author: AuthorId) -> Result<u64> {
+    let entries = doc.get_many(iroh_docs::store::Query::author(author).key_prefix(format!("fsm/{author}/"))).await?;
+    let entries: Vec<_> = n0_future::StreamExt::collect(entries).await;
+    let mut max = None;
+    for entry in entries {
+        let key = String::from_utf8(entry?.key().to_vec())?;
+        max = max.max(key.rsplit('/').next().and_then(|seq| seq.parse::<u64>().ok()));
+    }
+    max.context("no entries of that author")
+}
+
+#[tokio::test]
+async fn the_fetch_loop_skips_entries_the_welcome_counts_as_delivered() -> Result<()> {
+    let mut group = peers(&["admin", "bob", "carol"]).await?;
+    group[1].doc.set_download_policy(DownloadPolicy::NothingExcept(vec![])).await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+    while group[1].doc.get_sync_peers().await?.unwrap_or_default().is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "no sync peer recorded");
+        group[1].resync().await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    for peer in &mut group {
+        peer.open().await?;
+    }
+    group[0].transport()?.create().await?;
+    admit(&group, group[2].author).await?;
+    anyhow::ensure!(group[2].wait_welcomed().await?, "carol was never welcomed");
+    group[1].close().await;
+    for i in 0..40 {
+        group[2].transport()?.send(format!("c{i}").as_bytes()).await?;
+    }
+    assert!(group[0].wait_for("c39", WAIT).await, "the admin never read carol");
+    admit(&group, group[1].author).await?;
+    let (admin, carol) = (group[0].author, group[2].author);
+    let carol_before = max_seq(&group[0].doc, carol).await?;
+    let admin_last = max_seq(&group[0].doc, admin).await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT);
+    let mut round = 0u32;
+    while group[1].doc.get_exact(carol, message_key(carol, carol_before), false).await?.is_none()
+        || group[1].doc.get_exact(admin, message_key(admin, admin_last), false).await?.is_none()
+    {
+        assert!(tokio::time::Instant::now() < deadline, "the entries never synced");
+        round += 1;
+        if round % 10 == 1 {
+            group[1].resync().await?;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    group[1].open().await?;
+    anyhow::ensure!(group[1].wait_welcomed().await?, "bob was never welcomed");
+    for i in 0..4 {
+        let text = format!("after-{i}");
+        group[0].transport()?.send(text.as_bytes()).await?;
+        assert!(group[1].wait_for(&text, WAIT).await, "bob never read {text}");
+    }
+    let blobs = group[1].node.blobs.clone().context("blobs")?;
+    let mut fetched = 0;
+    for seq in 0..=carol_before {
+        let entry = group[1].doc.get_exact(carol, message_key(carol, seq), false).await?.context("carol's entry is gone")?;
+        if matches!(blobs.blobs().status(entry.content_hash()).await?, iroh_blobs::api::proto::BlobStatus::Complete { .. }) {
+            fetched += 1;
+        }
+    }
+    let total = carol_before + 1;
+    assert!(fetched * 2 < total, "the fetch loop fetched {fetched} of the {total} entries of carol the welcome counts as delivered");
+    Ok(())
+}

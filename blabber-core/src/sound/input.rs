@@ -276,3 +276,6 @@ fn open_input_stream(
  
     Ok(stream)
 }
+
+#[cfg(test)]
+mod tests;

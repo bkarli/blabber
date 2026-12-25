@@ -233,3 +233,19 @@ async fn a_space_invite_names_the_admin_device_and_grants_write_only_on_members(
     assert!(Invite::from_space(&space).await.is_err());
     node.shutdown().await
 }
+
+#[tokio::test]
+async fn a_space_invite_from_a_pending_device_names_the_admin_not_the_device() -> Result<()> {
+    let (admin, _admin_dir) = started_node().await?;
+    let space = admin.create_space_v2("Vault").await?;
+    let admin_device = space.author().context("admin device")?;
+    let (member, _member_dir) = started_node().await?;
+    let joined = member.join_space_v2(SpaceInvite::from_space(&space).await?).await?;
+    let device = joined.author().context("member device")?;
+    assert_ne!(device, admin_device);
+    let invite = joined.create_space_invite().await?;
+    assert_eq!(invite.admin, *admin_device.as_bytes(), "an invite names the admin the issuing device knows");
+    assert_ne!(invite.admin, *device.as_bytes());
+    member.shutdown().await?;
+    admin.shutdown().await
+}

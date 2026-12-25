@@ -1354,3 +1354,247 @@ async fn a_handover_to_an_offline_successor_completes_after_restarts_and_only_th
     node_b.shutdown().await?;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_handover_announces_the_new_admin_and_takes_the_admin_rights_from_the_old_one() -> Result<()> {
+    let (node_a, _dir_a) = make_node("V2HandEventsAlice").await?;
+    let (node_b, _dir_b) = make_node("V2HandEventsBob").await?;
+    let space_a = node_a.create_space_v2("Handover Events").await?;
+    let space_id = space_a.id();
+    let admin = space_a.author().context("no device")?;
+    let space_b = node_b.join_space_v2(invite(&space_a).await?).await?;
+    let bob = space_b.author().context("no device")?;
+    assert!(requested(&node_a, space_id, bob).await);
+    admitted(&node_a, space_id, bob, &node_b).await?;
+    let vault = space_a.create_archive_room(&node_a, admin, "vault", 1, vec![admin]).await?.context("the admin is a shareholder")?;
+    let room = space_a.create_room(&node_a, admin, "general").await?;
+    assert!(has_room(&space_b, room.id).await);
+    let ids = |rooms: Vec<blabber_core::space::RoomInfo>| rooms.into_iter().map(|info| info.id).collect::<Vec<_>>();
+    assert_eq!(ids(node_a.archive_rooms(space_id).await?), vec![vault.id]);
+    assert!(node_b.archive_rooms(space_id).await?.is_empty(), "a member lists no archive rooms");
+
+    let mut events_a = node_a.subscribe_events();
+    let mut events_b = node_b.subscribe_events();
+    node_a.make_admin(space_id, bob, true).await?;
+    let bob_name = bob.to_string();
+    let admin_name = admin.to_string();
+    let (mut announced, mut reload) = (false, false);
+    let successor = tokio::time::timeout(Duration::from_millis(WAIT_MS), async {
+        while !(announced && reload) {
+            match events_b.recv().await {
+                Ok(AppEvent::SpaceAdded { space_id: id, admin: Some(new), device: Some(device), .. }) if id == space_id && new == bob_name && device == bob_name => announced = true,
+                Ok(AppEvent::ArchiveRoomsChanged { space_id: id }) if id == space_id => reload = true,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => return,
+            }
+        }
+    });
+    let mut demoted = false;
+    let former = tokio::time::timeout(Duration::from_millis(WAIT_MS), async {
+        while !demoted {
+            match events_a.recv().await {
+                Ok(AppEvent::SpaceAdded { space_id: id, admin: Some(new), device: Some(device), .. }) if id == space_id && new == bob_name && device == admin_name => demoted = true,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => return,
+            }
+        }
+    });
+    let _ = tokio::join!(successor, former);
+    assert!(announced, "the successor never got SpaceAdded naming it as the admin");
+    assert!(reload, "the successor never got ArchiveRoomsChanged");
+    assert!(demoted, "the old admin never got SpaceAdded naming the successor as the admin and itself as the device");
+    assert!(wait_until_async(WAIT_MS, 200, || async { node_b.archive_rooms(space_id).await.map(|rooms| ids(rooms) == vec![vault.id]).unwrap_or(false) }).await, "the successor never listed the archive room");
+
+    let names = || async { space_a.rooms.lock().await.iter().map(|room| room.name.clone()).collect::<Vec<_>>() };
+    let pointers = || async { anyhow::Ok(space_a.info.get_many(Query::key_prefix("room-relay/")).await?.count().await) };
+    let rooms_before = names().await;
+    let pointers_before = pointers().await?;
+    let created = space_a.create_room(&node_a, admin, "after").await;
+    assert!(created.is_err(), "the old admin still creates rooms");
+    assert_eq!(names().await, rooms_before, "a refused room must not stay behind: {:?}", created.err());
+    assert_eq!(pointers().await?, pointers_before, "a refused room must be refused before its relay pointer is written");
+    assert!(node_a.archive_rooms(space_id).await?.is_empty(), "the old admin still lists archive rooms");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stored_invite_naming_the_old_admin_is_rewritten_after_the_next_open() -> Result<()> {
+    let dir_a = tempfile::tempdir()?;
+    let dir_b = tempfile::tempdir()?;
+    let node_a = started(dir_a.path(), "V2StaleInviteAlice").await?;
+    let node_b = started(dir_b.path(), "V2StaleInviteBob").await?;
+    let space_a = node_a.create_space_v2("Stale Invite").await?;
+    node_a.persist_space(&space_a).await?;
+    let space_id = space_a.id();
+    let space_b = node_b.join_space_v2(invite(&space_a).await?).await?;
+    node_b.persist_space(&space_b).await?;
+    let bob = space_b.author().context("no device")?;
+    assert!(requested(&node_a, space_id, bob).await);
+    admitted(&node_a, space_id, bob, &node_b).await?;
+    let stored = node_b.storage()?.invite_path(space_id);
+    let old = std::fs::read(&stored)?;
+
+    node_a.make_admin(space_id, bob, true).await?;
+    assert!(common::wait_until(WAIT_MS, 200, || std::fs::read(&stored).is_ok_and(|now| now != old)).await, "the stored invite was never rewritten");
+    drop((space_a, space_b));
+    node_a.shutdown().await?;
+    node_b.shutdown().await?;
+
+    std::fs::write(&stored, &old)?;
+    let copy = tempfile::tempdir()?;
+    copy_dir(dir_b.path(), copy.path())?;
+    let copied_state = copy.path().join("spaces").join("V2StaleInviteBob").join(space_id.to_string()).join("fs").join("group.bin");
+    std::fs::remove_file(&copied_state)?;
+    let node_copy = started(copy.path(), "V2StaleInviteBob").await?;
+    node_copy.load_spaces().await?;
+    let broken = node_copy.snapshot().await.broken;
+    assert_eq!(broken.len(), 1);
+    assert!(!broken[0].admin, "the old stored invite must name the old admin");
+    node_copy.shutdown().await?;
+    drop(copy);
+
+    let node_b = started(dir_b.path(), "V2StaleInviteBob").await?;
+    node_b.load_spaces().await?;
+    assert!(node_b.snapshot().await.broken.is_empty(), "an invite naming the old admin must still open");
+    assert!(common::wait_until(WAIT_MS, 200, || std::fs::read(&stored).is_ok_and(|now| now != old)).await, "the stale invite was never rewritten after the open");
+    node_b.shutdown().await?;
+
+    let state = dir_b.path().join("spaces").join("V2StaleInviteBob").join(space_id.to_string()).join("fs").join("group.bin");
+    std::fs::remove_file(&state)?;
+    let node_b = started(dir_b.path(), "V2StaleInviteBob").await?;
+    node_b.load_spaces().await?;
+    let broken = node_b.snapshot().await.broken;
+    assert_eq!(broken.len(), 1);
+    assert!(broken[0].admin, "the rewritten invite must name the new admin");
+    node_b.shutdown().await?;
+    Ok(())
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+struct BrokenMember {
+    node_a: Node,
+    node_b: Node,
+    admin: AuthorId,
+    bob: AuthorId,
+    space_id: Uuid,
+    room: Uuid,
+    members: iroh_docs::NamespaceId,
+    dir_b: tempfile::TempDir,
+    _dir_a: tempfile::TempDir,
+}
+
+async fn broken_member(name: &str) -> Result<BrokenMember> {
+    let dir_a = tempfile::tempdir()?;
+    let dir_b = tempfile::tempdir()?;
+    let bob_name = format!("{name}Bob");
+    let node_a = started(dir_a.path(), &format!("{name}Alice")).await?;
+    let node_b = started(dir_b.path(), &bob_name).await?;
+    let space_a = node_a.create_space_v2(format!("{name} Space")).await?;
+    node_a.persist_space(&space_a).await?;
+    let space_id = space_a.id();
+    let admin = space_a.author().context("no device")?;
+    let room = space_a.create_room(&node_a, admin, "general").await?;
+    let space_b = node_b.join_space_v2(invite(&space_a).await?).await?;
+    node_b.persist_space(&space_b).await?;
+    let bob = space_b.author().context("no device")?;
+    let members = space_b.members.id();
+    assert!(requested(&node_a, space_id, bob).await);
+    admitted(&node_a, space_id, bob, &node_b).await?;
+    assert!(has_room(&space_b, room.id).await);
+    assert!(members_are(&node_a, space_id, &[admin, bob]).await);
+    room.send_message(admin, "unread on bob").await?;
+    assert!(has_text(&space_b.room(room.id).await?, "unread on bob").await);
+    assert!(wait_until_async(WAIT_MS, 200, || async { node_b.snapshot().await.unread.contains(&room.id) }).await, "the room never turned unread on bob");
+
+    drop(space_b);
+    node_b.shutdown().await?;
+    let state = dir_b.path().join("spaces").join(&bob_name).join(space_id.to_string()).join("fs").join("group.bin");
+    std::fs::remove_file(&state)?;
+    let node_b = started(dir_b.path(), &bob_name).await?;
+    node_b.load_spaces().await?;
+    let broken = node_b.snapshot().await.broken;
+    anyhow::ensure!(broken.iter().map(|b| b.id).collect::<Vec<_>>() == vec![space_id], "the space is not listed as broken");
+    anyhow::ensure!(!broken[0].admin, "a member's broken space is marked as the admin's");
+    Ok(BrokenMember { node_a, node_b, admin, bob, space_id, room: room.id, members, dir_b, _dir_a: dir_a })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_broken_space_drops_its_unread_rooms() -> Result<()> {
+    let broken = broken_member("V2BrokenUnread").await?;
+    let node_b = &broken.node_b;
+    assert!(node_b.snapshot().await.unread.contains(&broken.room), "the unread state of a broken space is kept until it is removed");
+    node_b.remove_broken_space(broken.space_id).await?;
+    assert!(!node_b.snapshot().await.unread.contains(&broken.room), "removing the broken space must drop its unread rooms");
+    broken.node_b.shutdown().await?;
+    let node_b = started(broken.dir_b.path(), "V2BrokenUnreadBob").await?;
+    assert!(!node_b.snapshot().await.unread.contains(&broken.room), "the dropped unread state came back after a restart");
+    node_b.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn removing_a_members_broken_space_gets_its_old_device_swept_by_the_admin() -> Result<()> {
+    let broken = broken_member("V2BrokenSweep").await?;
+    broken.node_b.remove_broken_space(broken.space_id).await?;
+    let docs = broken.node_b.docs.as_ref().context("no docs")?;
+    let doc = docs.open(broken.members).await?.context("members doc gone")?;
+    let record = doc.get_exact(broken.bob, format!("join/{}", broken.bob), true).await?.context("no join record")?;
+    assert_eq!(record.content_len(), 0, "the removal did not withdraw the join request");
+    assert!(members_are(&broken.node_a, broken.space_id, &[broken.admin]).await, "the admin never swept the removed device");
+    Ok(())
+}
+
+async fn name_of(node: &Node, space_id: Uuid, device: AuthorId) -> Option<String> {
+    let device = device.to_string();
+    node.members(space_id).await.ok()?.into_iter().find(|m| m.member.author_id == device).map(|m| m.member.display_name)
+}
+
+#[tokio::test]
+async fn a_member_renaming_itself_in_its_join_record_is_shown_under_the_new_name() -> Result<()> {
+    let (node_a, _dir_a) = make_node("V2RenameAlice").await?;
+    let (node_b, _dir_b) = make_node("V2RenameBob").await?;
+    let space_a = node_a.create_space_v2("Rename Space").await?;
+    let space_id = space_a.id();
+    let admin = space_a.author().context("no device")?;
+    let space_b = node_b.join_space_v2(invite(&space_a).await?).await?;
+    let bob = space_b.author().context("no device")?;
+    assert!(requested(&node_a, space_id, bob).await);
+    admitted(&node_a, space_id, bob, &node_b).await?;
+    assert!(members_are(&node_a, space_id, &[admin, bob]).await);
+
+    let mut events_a = node_a.subscribe_events();
+    let secret = node_b.endpoint.as_ref().context("no endpoint")?.secret_key().clone();
+    let record = forged_join_record(space_id, bob, &secret, "Bobby")?;
+    space_b.members.set_bytes(bob, format!("join/{bob}"), record).await?;
+    assert!(wait_until_async(WAIT_MS, 200, || async { name_of(&node_a, space_id, bob).await.as_deref() == Some("Bobby") }).await, "the admin never showed the new name");
+    assert!(wait_until_async(WAIT_MS, 200, || async { name_of(&node_b, space_id, bob).await.as_deref() == Some("Bobby") }).await, "the member never showed its own new name");
+    let bob_name = bob.to_string();
+    let changed = tokio::time::timeout(Duration::from_millis(WAIT_MS), async {
+        loop {
+            match events_a.recv().await {
+                Ok(AppEvent::MemberChanged { space_id: id, member }) if id == space_id && member.member.author_id == bob_name && member.member.display_name == "Bobby" => return true,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => return false,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+    assert!(changed, "the admin never sent MemberChanged with the new name");
+    assert!(members_are(&node_a, space_id, &[admin, bob]).await, "a renamed member must stay listed");
+    Ok(())
+}
