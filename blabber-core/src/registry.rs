@@ -43,3 +43,6 @@ impl SpaceRegistry {
         Some(spaces.remove(index))
     }
 }
+
+#[cfg(test)]
+mod tests;

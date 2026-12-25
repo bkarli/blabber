@@ -102,3 +102,7 @@ impl Default for SoundHandler {
         Self::new()
     }
 }
+
+#[cfg(test)]
+#[path = "sound_stub/tests.rs"]
+mod tests;

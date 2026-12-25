@@ -395,3 +395,6 @@ where
 
     Ok(handle)
 }
+
+#[cfg(test)]
+mod tests;

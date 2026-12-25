@@ -44,3 +44,6 @@ pub fn decrypt(key: &[u8; 32], data: &[u8], aad: &[u8]) -> Result<Zeroizing<Vec<
         .map_err(|e| anyhow!("decryption failed: {e}"))?;
     Ok(Zeroizing::new(plaintext))
 }
+
+#[cfg(test)]
+mod tests;

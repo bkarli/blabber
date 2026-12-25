@@ -101,7 +101,7 @@ watch(
             This space is end-to-end encrypted. Its admin has to admit every device. Ask them to admit you and compare
             the endpoint id they see with this one.
           </p>
-          <p v-if="endpointId" class="max-w-md break-all font-mono text-xs text-name">{{ endpointId }}</p>
+          <p v-if="endpointId" class="max-w-md break-all font-mono text-xs text-title-name">{{ endpointId }}</p>
           <p class="max-w-md text-xs text-muted-foreground">
             If you were removed from this space, you can leave it and ask for a new invite.
           </p>

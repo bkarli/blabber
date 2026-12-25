@@ -185,3 +185,68 @@ fn atomic_write_sets_owner_only_permissions_on_unix() -> Result<()> {
     assert_eq!(mode & 0o777, 0o600);
     Ok(())
 }
+
+#[test]
+fn per_identity_files_and_room_folders_follow_the_on_disk_layout() -> Result<()> {
+    let storage = NodeStorage::new("data", "alice")?;
+    let space_id = Uuid::new_v4();
+    assert_eq!(storage.read_state_path(), Path::new("data/spaces/alice/read.bin"));
+    assert_eq!(storage.sound_effects_path(), Path::new("data/spaces/alice/sound_effects.bin"));
+    assert_eq!(storage.rooms_dir(space_id), PathBuf::from(format!("data/spaces/alice/{space_id}/rooms")));
+    Ok(())
+}
+
+#[test]
+fn sanitizing_keeps_letters_digits_dashes_and_underscores() {
+    assert_eq!(sanitize_path_component("Ä-b_9 /.c").as_deref(), Some("Ä-b_9c"));
+    assert_eq!(sanitize_path_component(""), None);
+}
+
+#[tokio::test]
+async fn load_invites_fails_when_the_spaces_path_is_not_a_directory() -> Result<()> {
+    let dir = tempdir()?;
+    let storage = NodeStorage::new(dir.path(), "alice")?;
+    std::fs::create_dir_all(storage.spaces_dir().parent().context("no parent")?)?;
+    std::fs::write(storage.spaces_dir(), b"a file")?;
+    assert!(storage.load_invites().await.is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn remove_space_reports_a_folder_it_cannot_delete() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir()?;
+    let storage = NodeStorage::new(dir.path(), "alice")?;
+    let space_id = Uuid::new_v4();
+    storage.save_invite(space_id, b"invite".to_vec()).await?;
+    let meta = storage.invite_path(space_id).parent().context("no parent")?.to_path_buf();
+    std::fs::set_permissions(&meta, std::fs::Permissions::from_mode(0o500))?;
+    if std::fs::write(meta.join("probe"), b"").is_ok() {
+        std::fs::set_permissions(&meta, std::fs::Permissions::from_mode(0o700))?;
+        return Ok(());
+    }
+    let removed = storage.remove_space(space_id).await;
+    std::fs::set_permissions(&meta, std::fs::Permissions::from_mode(0o700))?;
+    assert!(removed.is_err());
+    assert_eq!(storage.load_invites().await?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn concurrent_atomic_writes_to_one_path_all_succeed() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("shared.bin");
+    let writers: Vec<_> = (0..2u8)
+        .map(|writer| {
+            let path = path.clone();
+            std::thread::spawn(move || (0..300).try_for_each(|_| atomic_write(&path, &[writer; 64])))
+        })
+        .collect();
+    for writer in writers {
+        writer.join().expect("a writer panicked")?;
+    }
+    assert_eq!(std::fs::read(&path)?.len(), 64);
+    assert_eq!(file_names(dir.path())?, [OsString::from("shared.bin")]);
+    Ok(())
+}

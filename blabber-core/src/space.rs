@@ -1790,3 +1790,6 @@ fn decode_member(entry: &Entry, prefix: &str, bytes: &[u8]) -> Option<Member> {
     }
     (member.author_id == author).then_some(member)
 }
+
+#[cfg(test)]
+mod tests;

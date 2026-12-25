@@ -163,3 +163,6 @@ async fn read_membership(entry: &Entry, blobs: &FsStore, key: &[u8; 32], room_id
     let plaintext = crypto::decrypt(key, &bytes, room_id.as_bytes()).ok()?;
     postcard::from_bytes(&plaintext).ok()
 }
+
+#[cfg(test)]
+mod tests;

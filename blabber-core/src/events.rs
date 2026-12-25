@@ -103,3 +103,6 @@ pub struct ArchiveView {
     pub reopenable: bool,
     pub fingerprint: Option<String>,
 }
+
+#[cfg(test)]
+mod tests;

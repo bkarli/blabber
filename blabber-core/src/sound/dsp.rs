@@ -143,3 +143,6 @@ impl LinearResampler {
         output
     }
 }
+
+#[cfg(test)]
+mod tests;

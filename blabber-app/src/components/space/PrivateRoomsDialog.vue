@@ -83,7 +83,7 @@ async function remove() {
         >
           <span class="flex min-w-0 items-center gap-1.5">
             <PxIcon name="lock" class="shrink-0 text-muted-foreground" />
-            <span class="truncate text-name">{{ room.name }}</span>
+            <span class="truncate text-title-name">{{ room.name }}</span>
           </span>
           <PxButton class="shrink-0 text-destructive" @click="confirming = room.id">Remove</PxButton>
         </div>

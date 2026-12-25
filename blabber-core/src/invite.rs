@@ -265,3 +265,6 @@ impl StoredSpace {
         deserialize_tagged_encrypted(STORED_SPACE_MAGIC, data, key)
     }
 }
+
+#[cfg(test)]
+mod tests;

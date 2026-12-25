@@ -1,3 +1,4 @@
 [alias]
 core-offline = "test -p blabber-core --lib -- --skip fs_group::transport_tests --skip node::tests"
 core-net = "test -p blabber-core --no-fail-fast"
+core-stub = "test -p blabber-core --lib --no-default-features -- sound"

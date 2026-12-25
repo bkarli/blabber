@@ -560,7 +560,6 @@ fn a_request_id_reposted_by_another_shareholder_is_not_listed() {
     assert_eq!(devices[1].file.unlock_progress(ROOM), Some((1, 3)), "a new request starts its own count");
 }
 
-
 #[test]
 fn removal_is_final_and_idempotent() {
     let (spec, mut devices) = fresh(2, 3);
@@ -596,4 +595,94 @@ fn removal_is_final_and_idempotent() {
     assert!(!outcome.changed && outcome.send.is_empty() && outcome.combine.is_none() && !outcome.listed, "a message for a removed room changes nothing");
     assert!(devices[2].file.share(SPACE, ROOM, &[request], NOW, &current).is_empty(), "a removed room answers nothing");
     assert!(devices[2].file.ready(ROOM).is_err() && devices[2].file.sealing(SPACE, ROOM).is_none(), "a removed room seals nothing");
+}
+
+#[tokio::test]
+async fn listed_requests_stay_answerable_after_a_restart() {
+    let (spec, mut devices) = fresh(3, 3);
+    run(&mut devices, &spec);
+    let all = everyone(&[0, 1, 2]);
+    let (request, _) = unlock_for(&mut devices, &spec, 1, 2);
+    send_all(&mut devices, &spec, 1, &[0], &[0, 1, 2]);
+    let points = devices[0].file.points[&(ROOM, 2, request)].clone();
+    let dir = tempfile::tempdir().unwrap();
+    let key = || Zeroizing::new([3u8; 32]);
+    let state = dir.path().join("fs").join("archive.bin");
+    std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+
+    let store = ArchiveStore::open(state.clone(), key(), SPACE).await.unwrap();
+    let listed = std::mem::take(&mut devices[0].file);
+    store.run(move |file| {
+        *file = listed;
+        (true, ())
+    })
+    .await
+    .unwrap();
+    assert!(points_file(&state, ROOM, 2, request).exists(), "the points are written before the state is saved");
+    drop(store);
+
+    let reopened = ArchiveStore::open(state.clone(), key(), SPACE).await.unwrap();
+    assert!(reopened.is_ready(ROOM).is_ok(), "a ready room is ready again after a restart");
+    assert_eq!(reopened.file.lock().await.points.get(&(ROOM, 2, request)), Some(&points), "the points come back from their file");
+    let answered = reopened.run(move |file| {
+        let answered = file.share(SPACE, ROOM, &[request], NOW, &all);
+        (true, answered)
+    })
+    .await
+    .unwrap();
+    assert_eq!(answered, vec![request], "a request listed before the restart can still be answered");
+    drop(reopened);
+    assert!(ArchiveStore::open(state.clone(), key(), Uuid::new_v4()).await.is_err(), "the state is bound to its space");
+    assert!(ArchiveStore::open(state, Zeroizing::new([4u8; 32]), SPACE).await.is_err(), "the state is bound to its key");
+
+    let own_state = dir.path().join("own").join("archive.bin");
+    std::fs::create_dir_all(own_state.parent().unwrap()).unwrap();
+    let store = ArchiveStore::open(own_state.clone(), key(), SPACE).await.unwrap();
+    let requester = std::mem::take(&mut devices[1].file);
+    assert!(requester.rooms[&ROOM].unlocks.own.is_some());
+    store.run(move |file| {
+        *file = requester;
+        (true, ())
+    })
+    .await
+    .unwrap();
+    drop(store);
+    let reopened = ArchiveStore::open(own_state, key(), SPACE).await.unwrap();
+    assert!(reopened.file.lock().await.rooms[&ROOM].unlocks.own.is_none(), "an own request left open is closed at the next start");
+}
+
+#[test]
+fn an_unlock_body_opens_only_as_the_kind_it_was_sealed_as() {
+    let (spec, mut devices) = fresh(2, 2);
+    run(&mut devices, &spec);
+    let params = spec.params(SPACE, ROOM).unwrap();
+    let request = Uuid::new_v4();
+    let today = day_of(NOW);
+    let archive = devices[0].file.rooms.get_mut(&ROOM).unwrap();
+    let body = archive.seal_unlock(&params, &id(0), KIND_REQUEST, request, today, b"points").unwrap();
+    let Ok(ArchiveBody::UnlockRequest { ciphertext, e, .. }) = postcard::from_bytes::<ArchiveBody>(&body) else { panic!("not a request") };
+    let receiver = devices[1].file.rooms.get_mut(&ROOM).unwrap();
+    assert_eq!(receiver.open_unlock(&params, &id(0), KIND_REQUEST, request, e, &ciphertext, today).as_deref().map(|p| p.as_slice()), Some(b"points".as_slice()));
+    assert!(receiver.open_unlock(&params, &id(0), KIND_ANSWER, request, e, &ciphertext, today).is_none(), "a request can't be replayed as an answer");
+    assert!(receiver.open_unlock(&params, &id(0), KIND_CLOSED, request, e, &ciphertext, today).is_none());
+    assert!(receiver.open_unlock(&params, &id(0), KIND_REQUEST, Uuid::new_v4(), e, &ciphertext, today).is_none(), "the request id is bound");
+}
+
+#[test]
+fn closed_request_ids_are_remembered_for_two_days() {
+    let (spec, mut devices) = fresh(3, 3);
+    run(&mut devices, &spec);
+    let all = everyone(&[0, 1, 2]);
+    unlock_for(&mut devices, &spec, 1, 1);
+    let body = devices[1].file.owed().into_iter().map(|(_, body)| body).next_back().unwrap();
+    let repost = |devices: &mut [Device], now: u64| devices[0].file.receive(SPACE, Some(&spec), ROOM, &id(1), &body, now, &all, true).listed;
+    assert!(repost(&mut devices, NOW));
+    let expired = NOW + REQUEST_TTL_MS;
+    assert_eq!(devices[0].file.expire_unlocks(expired, &all), (true, true));
+    let later = expired + REQUEST_TTL_MS * 3 / 2;
+    devices[0].file.expire_unlocks(later, &all);
+    assert!(!repost(&mut devices, later), "a closed id is still known a day and a half after it closed");
+    assert!(devices[0].file.unlock_requests(ROOM, later, &all).is_empty());
+    let gone = expired + REQUEST_TTL_MS * 2;
+    assert_eq!(devices[0].file.expire_unlocks(gone, &all), (true, false), "after two days the closed id is pruned");
 }

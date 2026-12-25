@@ -102,3 +102,6 @@ pub fn member_request(
         Request::Unregister { space_id, device_token: device_token.to_string(), proof }
     })
 }
+
+#[cfg(test)]
+mod tests;

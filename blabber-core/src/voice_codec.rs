@@ -96,3 +96,6 @@ impl VoiceDecoder {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests;

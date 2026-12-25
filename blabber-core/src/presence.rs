@@ -92,3 +92,6 @@ pub async fn classify_connection(endpoint: &Endpoint, id: EndpointId) -> Connect
         ConnectionKind::Unknown
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -194,6 +194,7 @@ async fn a_partial_unlock_keeps_the_uncovered_segments() {
     assert_eq!(log.locked_headers(2).len(), 2);
 
     let first = unlocked(&mut log, &params, &public, &share, 2).await;
+    assert_eq!(records(&dir), 4, "a message both in the history and in the session is written once");
     assert_eq!(texts(&first), ["middle", "newest", "live"], "the newest two segments and the session open, in sent_at order");
     assert!(log.locked(), "the uncovered segment stays locked");
     let again = open(&dir).await;
@@ -224,3 +225,116 @@ async fn a_partial_unlock_keeps_the_uncovered_segments() {
     assert_eq!(everything.len(), 5, "every message once");
 }
 
+#[tokio::test]
+async fn a_reseal_that_meets_a_broken_record_leaves_the_file_and_locks_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let (params, public, share) = keys_and_share();
+    let store = root(&dir);
+    let open = || ArchiveLog::open(&store, ROOM, params.clone(), public.clone(), Zeroizing::new([9; 32]));
+    open().await.unwrap().append(&text("old")).await.unwrap();
+    let path = root(&dir).room_file(ROOM, LOG_FILE);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    std::fs::write(&path, &bytes).unwrap();
+
+    let mut log = open().await.unwrap();
+    let current = text("current");
+    assert!(log.append(&current).await.unwrap());
+    let before = std::fs::read(&path).unwrap();
+    let headers = log.locked_headers(usize::MAX);
+    let (blind, _) = Blind::request(&params, &headers).unwrap();
+    let own = blind.own_answer(&share).unwrap();
+    let keys = blind.combine(&public, &[(1, own)], &[9; 32]).unwrap();
+    assert!(log.reseal(blind.segments().into_iter().zip(keys).collect()).await.is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), before, "a failed reseal leaves the file as it was");
+    assert!(log.locked(), "after a failed reseal the session's segment is locked too");
+    assert!(log.open_session().await.unwrap().is_empty(), "a failed reseal drops the session keys");
+    assert_eq!(log.headers().len(), 2);
+    assert!(log.append(&current).await.unwrap(), "the ids are dropped with the session");
+    assert_eq!(log.headers().len(), 3, "the next message starts a new segment");
+}
+
+#[tokio::test]
+async fn a_failed_reseal_rereads_the_headers_from_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let (params, public, share) = keys_and_share();
+    let store = root(&dir);
+    let open = || ArchiveLog::open(&store, ROOM, params.clone(), public.clone(), Zeroizing::new([9; 32]));
+    open().await.unwrap().append(&text("old")).await.unwrap();
+    let path = root(&dir).room_file(ROOM, LOG_FILE);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    std::fs::write(&path, &bytes).unwrap();
+
+    let mut stale = open().await.unwrap();
+    assert_eq!(stale.headers().len(), 1);
+    open().await.unwrap().append(&text("written by another handle")).await.unwrap();
+    let headers = stale.locked_headers(usize::MAX);
+    let (blind, _) = Blind::request(&params, &headers).unwrap();
+    let own = blind.own_answer(&share).unwrap();
+    let keys = blind.combine(&public, &[(1, own)], &[9; 32]).unwrap();
+    assert!(stale.reseal(blind.segments().into_iter().zip(keys).collect()).await.is_err());
+    assert_eq!(stale.headers().len(), 2, "after a failed reseal the headers match the file again");
+}
+
+#[tokio::test]
+async fn a_log_with_an_unknown_record_kind_or_a_broken_header_does_not_open() {
+    let (params, public) = keys();
+    for broken in [frame(Some(7), b"junk").unwrap(), frame(Some(HEADER), b"\xff\xff").unwrap()] {
+        let dir = tempfile::tempdir().unwrap();
+        opened(&dir).await.append(&text("kept")).await.unwrap();
+        let path = root(&dir).room_file(ROOM, LOG_FILE);
+        append_record(&path, &broken).unwrap();
+        assert!(ArchiveLog::open(&root(&dir), ROOM, params.clone(), public.clone(), Zeroizing::new([9; 32])).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn removing_the_room_files_deletes_the_folder_and_succeeds_when_it_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    opened(&dir).await.append(&text("gone")).await.unwrap();
+    let other = Uuid::from_u128(3);
+    std::fs::create_dir_all(root(&dir).room_file(other, LOG_FILE).parent().unwrap()).unwrap();
+    remove_room_files(&root(&dir), ROOM).await.unwrap();
+    assert!(!root(&dir).room_file(ROOM, LOG_FILE).parent().unwrap().exists());
+    assert!(root(&dir).room_file(other, LOG_FILE).parent().unwrap().exists(), "another room's folder stays");
+    remove_room_files(&root(&dir), ROOM).await.unwrap();
+}
+
+#[test]
+fn the_device_key_depends_on_the_storage_key_the_space_and_the_room() {
+    let (space, room) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let base = *device_key(&[1; 32], space, room);
+    assert_eq!(base, *device_key(&[1; 32], space, room));
+    assert_ne!(base, *device_key(&[2; 32], space, room));
+    assert_ne!(base, *device_key(&[1; 32], room, room));
+    assert_ne!(base, *device_key(&[1; 32], space, space));
+}
+
+#[tokio::test]
+async fn a_lock_moves_the_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = opened(&dir).await;
+    let start = log.generation();
+    log.lock();
+    assert_eq!(log.generation(), start + 1);
+}
+
+#[tokio::test]
+async fn a_message_already_cached_or_not_sealed_is_handled_at_delivery() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = opened(&dir).await;
+    let known = text("already shown");
+    let mut cache = vec![known.clone()];
+    assert!(matches!(deliver(&mut log, &mut cache, &known).await, Delivered::Known), "a message already in the cache is not shown twice");
+    assert_eq!(cache.len(), 1);
+
+    let room_dir = root(&dir).room_file(ROOM, LOG_FILE).parent().unwrap().to_path_buf();
+    std::fs::remove_dir_all(&room_dir).unwrap();
+    std::fs::write(&room_dir, b"not a folder").unwrap();
+    let unsealed = text("could not be sealed");
+    assert!(matches!(deliver(&mut log, &mut cache, &unsealed).await, Delivered::Shown), "an unlocked room still shows a message whose append failed");
+    assert_eq!(cache.len(), 2);
+}

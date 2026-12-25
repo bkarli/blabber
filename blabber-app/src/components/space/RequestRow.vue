@@ -8,7 +8,7 @@ const emit = defineEmits<{ act: [] }>();
 <template>
   <div class="flex items-center justify-between gap-3 px-line-b pb-2">
     <div class="min-w-0 flex-1">
-      <div class="truncate text-name">{{ name }}</div>
+      <div class="truncate text-title-name">{{ name }}</div>
       <slot />
     </div>
     <PxButton class="shrink-0" :disabled="disabled" @click="emit('act')">
