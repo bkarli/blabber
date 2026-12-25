@@ -36,6 +36,11 @@ export const FRAMES = {
 
   ghostbutton: { states: { clicked: 'hovered' }, padding: [0, 0, 0, 0], size: [12, 12] },
 
+  dotdirect: { size: [4, 4] },
+  dotrelayed: { size: [4, 4] },
+  dotoffline: { size: [4, 4] },
+  dotunread: { sprite: 'dotdirect', size: [4, 4] },
+
   bubble: { slice: [1, 1, 1, 1], padding: [4, 6, 4, 6] },
   ownbubble: { slice: [1, 1, 1, 1], padding: [4, 6, 4, 6] },
 

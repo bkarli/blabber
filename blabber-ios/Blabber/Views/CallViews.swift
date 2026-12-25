@@ -58,7 +58,7 @@ struct CallFullscreenView: View {
                     }
                     .accessibilityLabel(service.speakerOn ? "Speaker on" : "Speaker off")
                     PxButton(frame: "bigbutton", fill: false, action: { Task { await service.leaveChannel() } }) {
-                        PxIcon("phone-off", scale: 4.0 / 3.0, color: Theme.destructive)
+                        PxIcon("phone-off", scale: 4.0 / 3.0, color: Theme.foreground)
                             .frame(width: 58)
                     }
                 }

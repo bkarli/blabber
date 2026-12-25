@@ -60,7 +60,7 @@ async function toggleMute() {
       >
         <PxIcon :name="store.isMuted ? 'mic-off' : 'mic'" :scale="2" />
       </PxButton>
-      <PxButton class="text-destructive" title="Hang up" @click="hangUp">
+      <PxButton title="Hang up" @click="hangUp">
         <PxIcon name="phone-off" :scale="2" />
       </PxButton>
     </div>

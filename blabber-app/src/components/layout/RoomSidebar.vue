@@ -127,10 +127,7 @@ async function joinChannel(channelId: string) {
 <template>
   <div v-bind="frameAttrs('segment')" :style="frameStyle('segment')" class="px-frame flex h-full w-60 min-w-40 flex-col">
     <div class="flex h-12 shrink-0 items-center justify-between px-line-b px-4">
-      <span class="flex min-w-0 items-center gap-1.5">
-        <PxIcon v-if="encrypted" name="lock" class="shrink-0 text-muted-foreground" title="Encrypted space" />
-        <span class="truncate font-semibold text-title-space">{{ space?.name ?? 'Space' }}</span>
-      </span>
+      <span class="truncate font-semibold text-title-space">{{ space?.name ?? 'Space' }}</span>
       <div class="flex items-center gap-1">
         <PxButton
           v-if="isAdmin"
@@ -215,7 +212,10 @@ async function joinChannel(channelId: string) {
           <span class="truncate">{{ room.name }}</span>
           <span
             v-if="store.isRoomUnread(room.id)"
-            class="ml-auto h-2 w-2 shrink-0 rounded-full bg-green-500"
+            v-bind="frameAttrs('dotunread')"
+            :style="frameStyle('dotunread')"
+            class="px-frame ml-auto shrink-0"
+            title="Unread messages"
           />
         </PxButton>
 
@@ -280,7 +280,7 @@ async function joinChannel(channelId: string) {
 
     </ScrollArea>
 
-    <UserProfileBar />
+    <UserProfileBar :space-id="spaceId" />
 
     <CreateRoomDialog v-model:open="createRoomOpen" :space-id="spaceId" />
     <CreateChannelDialog v-model:open="createChannelOpen" :space-id="spaceId" />
@@ -318,7 +318,6 @@ async function joinChannel(channelId: string) {
         <AlertDialogFooter>
           <AlertDialogCancel :disabled="leaving">Cancel</AlertDialogCancel>
           <PxButton
-            class="text-destructive"
             :disabled="leaving"
             @click="handleLeave"
           >

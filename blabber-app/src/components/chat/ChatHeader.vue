@@ -65,7 +65,7 @@ async function toggleLock() {
 <template>
   <div class="flex h-12 shrink-0 items-center justify-between gap-2 px-line-b px-4">
     <div class="flex items-center gap-2 min-w-0">
-      <PxIcon :name="archive ? 'lock' : 'hash'" class="shrink-0 text-muted-foreground" />
+      <PxIcon name="hash" class="shrink-0 text-muted-foreground" />
       <span class="truncate font-semibold text-title-name">{{ room?.name ?? 'Room' }}</span>
       <span v-if="statusText" class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground" :title="details">
         <PxIcon v-if="statusIcon" :name="statusIcon" class="shrink-0" :class="{ 'text-destructive': statusIcon === 'triangle-alert' }" />

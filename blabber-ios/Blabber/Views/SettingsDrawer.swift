@@ -86,14 +86,13 @@ struct SettingsDrawer: View {
                     PxLine()
                     section("Danger Zone", color: Theme.destructive) {
                         PxButton(fill: true, action: { Task { await service.logout() } }) {
-                            Text("Log Out").foregroundStyle(Theme.destructive)
+                            Text("Log Out")
                         }
                         PxButton(fill: true, action: { confirmDelete = true }) {
                             HStack(spacing: 8) {
-                                PxIcon("trash-2", color: Theme.destructive)
+                                PxIcon("trash-2", color: Theme.foreground)
                                 Text("Delete Identity")
                             }
-                            .foregroundStyle(Theme.destructive)
                         }
                     }
                 }
@@ -135,7 +134,7 @@ struct SettingsDrawer: View {
                             deleting = false
                         }
                     } label: {
-                        Text(deleting ? "Deleting..." : "Delete").foregroundStyle(Theme.destructive)
+                        Text(deleting ? "Deleting..." : "Delete")
                     }
                 }
             }

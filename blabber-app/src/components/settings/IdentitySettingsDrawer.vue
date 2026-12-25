@@ -275,10 +275,10 @@ async function handleLogout(){
 
         <div class="space-y-2">
           <h3 class="text-sm font-semibold text-destructive">Danger Zone</h3>
-          <PxButton class="w-full text-destructive" @click="handleLogout()">
+          <PxButton class="w-full" @click="handleLogout()">
             Log Out
           </PxButton>
-          <PxButton class="w-full text-destructive" @click="confirmDeleteOpen = true">
+          <PxButton class="w-full" @click="confirmDeleteOpen = true">
             <PxIcon name="trash-2" />
             Delete Identity
           </PxButton>
@@ -307,7 +307,6 @@ async function handleLogout(){
       <AlertDialogFooter>
         <AlertDialogCancel :disabled="deleting">Cancel</AlertDialogCancel>
         <PxButton
-          class="text-destructive"
           :disabled="deleting"
           @click="handleDelete"
         >

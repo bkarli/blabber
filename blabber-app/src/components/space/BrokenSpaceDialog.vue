@@ -89,7 +89,7 @@ async function remove() {
       </p>
       <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
       <div class="flex justify-end gap-2">
-        <PxButton class="text-destructive" :disabled="busy" @click="remove">
+        <PxButton :disabled="busy" @click="remove">
           {{ confirmRemove ? 'Remove for good' : 'Remove' }}
         </PxButton>
         <PxButton v-if="!space?.admin" :disabled="busy" @click="rejoin">{{ busy ? 'Working...' : 'Rejoin' }}</PxButton>

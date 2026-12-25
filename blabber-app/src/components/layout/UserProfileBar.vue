@@ -6,10 +6,14 @@ import PxButton from '@/components/pixel/PxButton.vue';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import IdentitySettingsDrawer from '@/components/settings/IdentitySettingsDrawer.vue';
 import PxIcon from '@/components/pixel/PxIcon.vue';
+import SpaceInfoDialog from '@/components/space/SpaceInfoDialog.vue';
+
+defineProps<{ spaceId?: string }>();
 
 const auth = useAuthStore();
 const store = useAppStore();
 const settingsOpen = ref(false);
+const infoOpen = ref(false);
 </script>
 
 <template>
@@ -23,10 +27,20 @@ const settingsOpen = ref(false);
         {{ store.online ? 'Online' : 'Offline' }}
       </p>
     </div>
+    <PxButton
+      v-if="spaceId"
+      frame="ghostbutton"
+      class="text-muted-foreground hover:text-foreground"
+      title="Space info"
+      @click="infoOpen = true"
+    >
+      <PxIcon name="circle-help" />
+    </PxButton>
     <PxButton frame="ghostbutton" class="text-muted-foreground hover:text-foreground" title="Settings" @click="settingsOpen = true">
       <PxIcon name="settings" />
     </PxButton>
   </div>
 
   <IdentitySettingsDrawer v-model:open="settingsOpen" />
+  <SpaceInfoDialog v-if="spaceId" v-model:open="infoOpen" :space-id="spaceId" />
 </template>

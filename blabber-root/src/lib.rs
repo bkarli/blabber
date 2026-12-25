@@ -3,6 +3,8 @@
 
 pub mod access;
 pub mod config;
+pub mod daemon;
+pub mod log;
 #[cfg(feature = "push")]
 pub mod push;
 pub mod root_node;

@@ -709,7 +709,13 @@ impl Node {
                         continue;
                     }
                 };
-                Space::from_invite(docs, blobs.clone(), invite, author, endpoint_id.clone(), display_name.clone()).await?
+                match Space::from_invite(docs, blobs.clone(), invite, author, endpoint_id.clone(), display_name.clone()).await {
+                    Ok(space) => space,
+                    Err(e) => {
+                        eprintln!("skipping space {space_id}: {e:#}");
+                        continue;
+                    }
+                }
             } else if let Ok(stored) = StoredSpace::deserialize_encrypted(&encrypted, &storage_key) {
                 let device = Zeroizing::new(stored.device);
                 let admin = AuthorId::from(&stored.invite.admin);
@@ -757,7 +763,13 @@ impl Node {
                                 continue;
                             }
                         };
-                        Space::from_relay_invite(docs, blobs.clone(), invite, author, endpoint_id.clone(), display_name.clone()).await?
+                        match Space::from_relay_invite(docs, blobs.clone(), invite, author, endpoint_id.clone(), display_name.clone()).await {
+                            Ok(space) => space,
+                            Err(e) => {
+                                eprintln!("skipping relay space {space_id}: {e:#}");
+                                continue;
+                            }
+                        }
                     }
                     Err(e) => {
                         eprintln!("skipping unreadable space {space_id}: {e}");
@@ -768,9 +780,14 @@ impl Node {
 
             if !registered {
                 self.add_space(&space);
-                self.watch_space(&space)
-                    .await
-                    .with_context(|| format!("failed to watch space {space_id}"))?;
+                if let Err(e) = self.watch_space(&space).await {
+                    eprintln!("skipping space {space_id}: failed to watch it: {e:#}");
+                    self.spaces.remove(space_id);
+                    self.read.lock().await.remove_space(space_id).await;
+                    space.stop_watching().await;
+                    let _ = self.events.send(AppEvent::SpaceRemoved { space_id });
+                    continue;
+                }
             }
 
             // Nobody is in a call right after loading, so any membership still

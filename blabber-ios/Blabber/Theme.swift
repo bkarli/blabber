@@ -25,10 +25,9 @@ enum Theme {
     static let chat       = Color(Theme.hsl(228, 7.69, 12.75))
     /// Panel divider color (`normal_divider_*.png`, the segment outline).
     static let line       = Color(hex: 0x596F7D)
-    /// Online status dot (Tailwind green-500) and relayed (orange-500) / offline (red-500).
-    static let online     = Color(hex: 0x00C950)
-    static let relayed    = Color(hex: 0xFF8904)
-    static let offline    = Color(hex: 0xFB2C36)
+    static let online     = Color(hex: 0xC6DB97)
+    static let relayed    = Color(hex: 0xDBD18E)
+    static let offline    = Color(Theme.hsl(351, 73.91, 72.94))
 
     // Bold title accents (identical in both themes), from main.css.
     static let titleSpace    = Color(hex: 0xDBB597)

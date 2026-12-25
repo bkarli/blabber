@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { initials } from '@/lib/utils';
-import { frameAttrs, frameStyle } from '@/lib/pixel-ui';
+import { frameAttrs, frameStyle, type FrameName } from '@/lib/pixel-ui';
 import { computed, ref } from 'vue';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -89,9 +89,9 @@ async function remove(allDevices: boolean) {
   }
 }
 
-function statusColor(member: Member) {
-  if (!member.online) return 'bg-red-500';
-  return member.connection === 'relayed' ? 'bg-orange-500' : 'bg-green-500';
+function statusFrame(member: Member): FrameName {
+  if (!member.online) return 'dotoffline';
+  return member.connection === 'relayed' ? 'dotrelayed' : 'dotdirect';
 }
 
 function statusTitle(member: Member) {
@@ -124,8 +124,9 @@ function statusTitle(member: Member) {
               <AvatarFallback class="text-xs">{{ initials(member.display_name) }}</AvatarFallback>
             </Avatar>
             <span
-              class="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-sidebar"
-              :class="statusColor(member)"
+              v-bind="frameAttrs(statusFrame(member))"
+              :style="frameStyle(statusFrame(member))"
+              class="px-frame absolute right-(--px) bottom-(--px)"
               :title="statusTitle(member)"
             />
           </div>
@@ -138,8 +139,9 @@ function statusTitle(member: Member) {
           >
             <PxIcon name="server" />
             <span
-              class="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-sidebar"
-              :class="statusColor(member)"
+              v-bind="frameAttrs(statusFrame(member))"
+              :style="frameStyle(statusFrame(member))"
+              class="px-frame absolute right-(--px) bottom-(--px)"
               :title="statusTitle(member)"
             />
           </div>
@@ -208,14 +210,14 @@ function statusTitle(member: Member) {
         <p v-if="removeError" class="text-sm text-destructive">{{ removeError }}</p>
         <AlertDialogFooter>
           <AlertDialogCancel :disabled="removeBusy">Cancel</AlertDialogCancel>
-          <PxButton v-if="removing?.is_relay" class="text-destructive" :disabled="removeBusy" @click="remove(false)">
+          <PxButton v-if="removing?.is_relay" :disabled="removeBusy" @click="remove(false)">
             Remove root node
           </PxButton>
           <template v-else>
-            <PxButton class="text-destructive" :disabled="removeBusy" @click="remove(false)">
+            <PxButton :disabled="removeBusy" @click="remove(false)">
               This device
             </PxButton>
-            <PxButton class="text-destructive" :disabled="removeBusy" @click="remove(true)">
+            <PxButton :disabled="removeBusy" @click="remove(true)">
               All their devices
             </PxButton>
           </template>

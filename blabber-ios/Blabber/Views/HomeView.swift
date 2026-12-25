@@ -22,6 +22,7 @@ struct HomeView: View {
     @State private var showUnlockRequests = false
     @State private var showPrivateRooms = false
     @State private var showAdmin = false
+    @State private var showSpaceInfo = false
     @State private var brokenSpaceId: String?
 
     private var currentSpace: SpaceInfoFfi? {
@@ -103,6 +104,11 @@ struct HomeView: View {
                 UnlockRequestsForm(spaceId: space.id)
             }
         }
+        .pxDialog(isPresented: $showSpaceInfo, title: currentSpace?.name ?? "Space") {
+            if let space = currentSpace {
+                SpaceInfoForm(spaceId: space.id)
+            }
+        }
         .pxDialog(isPresented: $showAdmin, title: "Admin") {
             if let space = currentSpace {
                 AdminPanelForm(spaceId: space.id) { action in
@@ -163,7 +169,8 @@ struct HomeView: View {
                 Spacer()
             }
             PxLine()
-            ProfileBar(openSettings: { showSettings = true })
+            ProfileBar(openInfo: currentSpace == nil ? nil : { showSpaceInfo = true },
+                       openSettings: { showSettings = true })
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .pxFrame("segment")
@@ -231,15 +238,11 @@ private struct RoomColumnHeader: View {
         let encrypted = service.isEncrypted(space.id)
         let admin = service.isAdmin(space.id)
         HStack(spacing: 0) {
-            if encrypted {
-                PxIcon("lock", scale: 2.0 / 3.0, color: Theme.mutedFg)
-                    .padding(.leading, 14)
-            }
             Text(space.name)
                 .font(Theme.font(20, bold: true))
                 .foregroundStyle(Theme.titleSpace)
                 .lineLimit(1)
-                .padding(.leading, encrypted ? 6 : 14)
+                .padding(.leading, 14)
             Spacer(minLength: 8)
             if admin {
                 countButton("crown", color: Theme.titleAdmin,
@@ -360,7 +363,7 @@ private struct RoomList: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
             if unread {
-                Circle().fill(Theme.online).frame(width: 8, height: 8)
+                PixelDot(color: Theme.online)
             }
         }
     }
@@ -409,6 +412,49 @@ private struct RoomList: View {
 }
 
 enum AdminAction { case requests, relay, privateRooms }
+
+private struct SpaceInfoForm: View {
+    @EnvironmentObject var service: BlabberService
+    let spaceId: String
+
+    var body: some View {
+        let encrypted = service.isEncrypted(spaceId)
+        let members = service.membersBySpace[spaceId] ?? []
+        let people = members.filter { !$0.isRelay }.count
+        let rootNodes = members.filter { $0.isRelay }.count
+        let adminId = service.spaces.first { $0.id == spaceId }?.admin
+        let admin = adminId.map { id in
+            members.first { $0.authorId == id }.map { $0.isMe ? "You" : $0.displayName } ?? String(id.prefix(8))
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            Text(encrypted ? "Encrypted space" : "Legacy encryption space")
+                .font(Theme.font(16, bold: true))
+                .foregroundStyle(Theme.foreground)
+            Text(encrypted
+                 ? "Every device is admitted by the admin. Messages are encrypted for the current members only: a removed device can't read what comes after, and a newcomer can't read what came before."
+                 : "All members share one space key. Anyone holding an invite can read the whole history, and everyone who ever had the key keeps it.")
+                .font(Theme.font(14))
+                .foregroundStyle(Theme.mutedFg)
+            if service.isPending(spaceId) {
+                Text("This device is waiting for the admin to admit it.")
+                    .font(Theme.font(14))
+                    .foregroundStyle(Theme.mutedFg)
+            }
+            if let admin {
+                line("Admin", admin)
+            }
+            line("Members", rootNodes > 0 ? "\(people) · \(rootNodes) root node\(rootNodes == 1 ? "" : "s")" : "\(people)")
+        }
+    }
+
+    private func line(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 12) {
+            Text(label).foregroundStyle(Theme.mutedFg).frame(width: 90, alignment: .leading)
+            Text(value).foregroundStyle(Theme.foreground).lineLimit(1)
+        }
+        .font(Theme.font(15))
+    }
+}
 
 private struct AdminPanelForm: View {
     @EnvironmentObject var service: BlabberService
@@ -473,6 +519,7 @@ private struct RowStyle: ButtonStyle {
 /// The bottom identity bar ("Me" avatar, name, online state, settings).
 private struct ProfileBar: View {
     @EnvironmentObject var service: BlabberService
+    let openInfo: (() -> Void)?
     let openSettings: () -> Void
 
     var body: some View {
@@ -488,6 +535,10 @@ private struct ProfileBar: View {
                     .foregroundStyle(Theme.mutedFg)
             }
             Spacer(minLength: 0)
+            if let openInfo {
+                PxIconButton(icon: "circle-help", action: openInfo)
+                    .frame(width: 44, height: 44)
+            }
             PxIconButton(icon: "settings", action: openSettings)
                 .frame(width: 44, height: 44)
         }
@@ -660,7 +711,7 @@ private struct LeaveSpaceForm: View {
                         busy = false
                     }
                 } label: {
-                    Text(busy ? "Leaving..." : "Leave Space").foregroundStyle(Theme.destructive)
+                    Text(busy ? "Leaving..." : "Leave Space")
                 }
             }
         }
@@ -960,7 +1011,7 @@ struct PrivateRoomsForm: View {
                         if roomId != nil { close() } else { self.confirming = nil }
                     }
                     PxButton(frame: "button", isEnabled: !removing) { remove(confirming) } label: {
-                        Text(removing ? "Removing..." : "Remove").foregroundStyle(Theme.destructive)
+                        Text(removing ? "Removing..." : "Remove")
                     }
                 }
             } else {
@@ -975,7 +1026,7 @@ struct PrivateRoomsForm: View {
                                 Text(room.name).font(Theme.font(16)).foregroundStyle(Theme.titleName).lineLimit(1)
                                 Spacer(minLength: 0)
                                 PxButton(frame: "button", fill: false) { confirming = room.id } label: {
-                                    Text("Remove").foregroundStyle(Theme.destructive)
+                                    Text("Remove")
                                 }
                             }
                         }
@@ -1214,7 +1265,7 @@ private struct BrokenSpaceForm: View {
                 }
                 HStack(spacing: 8) {
                     PxButton(frame: "button", isEnabled: !busy, action: remove) {
-                        Text(confirmRemove ? "Remove for good" : "Remove").foregroundStyle(Theme.destructive)
+                        Text(confirmRemove ? "Remove for good" : "Remove")
                     }
                     if !broken.admin {
                         PxButton(busy ? "Working..." : "Rejoin", isEnabled: !busy, action: rejoin)

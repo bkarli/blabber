@@ -70,7 +70,7 @@ async function remove() {
 
       <div v-if="confirming" class="flex justify-end gap-2">
         <PxButton :disabled="removing" @click="cancel">Cancel</PxButton>
-        <PxButton class="text-destructive" :disabled="removing" @click="remove">
+        <PxButton :disabled="removing" @click="remove">
           {{ removing ? 'Removing...' : 'Remove' }}
         </PxButton>
       </div>
@@ -85,7 +85,7 @@ async function remove() {
             <PxIcon name="lock" class="shrink-0 text-muted-foreground" />
             <span class="truncate text-title-name">{{ room.name }}</span>
           </span>
-          <PxButton class="shrink-0 text-destructive" @click="confirming = room.id">Remove</PxButton>
+          <PxButton class="shrink-0" @click="confirming = room.id">Remove</PxButton>
         </div>
         <p v-if="rooms.length === 0" class="text-sm text-muted-foreground">No private rooms.</p>
       </div>

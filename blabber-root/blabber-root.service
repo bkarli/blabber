@@ -4,7 +4,8 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=main
 User=blabber-root
 Group=blabber-root
 WorkingDirectory=/var/lib/blabber-root
@@ -22,9 +23,11 @@ LoadCredential=password:/etc/blabber-root/password.source
 ExecStart=/usr/local/bin/blabber-root --config /etc/blabber-root/config.toml
 ExecReload=/bin/kill -HUP $MAINPID
 KillSignal=SIGTERM
+TimeoutStopSec=45
 
 Restart=on-failure
 RestartSec=5s
+RestartPreventExitStatus=78
 
 NoNewPrivileges=true
 ProtectSystem=strict

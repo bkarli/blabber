@@ -24,19 +24,30 @@ struct PxAvatar: View {
 /// the panel color like the web app's `border-2 border-sidebar`.
 struct StatusDot: View {
     let member: MemberViewFfi
-    var size: CGFloat = 14
 
     var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: size - 4, height: size - 4)
-            .padding(2)
-            .background(Circle().fill(Theme.background))
+        PixelDot(color: color)
     }
 
     private var color: Color {
         if !member.online { return Theme.offline }
         return member.connection == .relayed ? Theme.relayed : Theme.online
+    }
+}
+
+struct PixelDot: View {
+    let color: Color
+
+    private static let cells = [(1, 0), (2, 0), (0, 1), (1, 1), (2, 1), (3, 1), (0, 2), (1, 2), (2, 2), (3, 2), (1, 3), (2, 3)]
+
+    var body: some View {
+        Canvas { context, _ in
+            for (x, y) in Self.cells {
+                let rect = CGRect(x: CGFloat(x) * Theme.px, y: CGFloat(y) * Theme.px, width: Theme.px, height: Theme.px)
+                context.fill(Path(rect), with: .color(color))
+            }
+        }
+        .frame(width: 4 * Theme.px, height: 4 * Theme.px)
     }
 }
 

@@ -129,7 +129,7 @@ struct ChatView: View {
             }
             .buttonStyle(PxPlainPressStyle())
             .padding(.leading, 11)
-            PxIcon(archive == nil ? "hash" : "lock")
+            PxIcon("hash")
                 .padding(.trailing, 6)
             VStack(alignment: .leading, spacing: 0) {
                 Text(roomName)
@@ -542,11 +542,11 @@ private struct MemberList: View {
                                 PxAvatar(text: initials(m.displayName), size: 44, fontSize: 14)
                             }
                             StatusDot(member: m)
-                                .offset(x: 4, y: 4)
+                                .offset(x: -Theme.px, y: -Theme.px)
                         }
                         (Text(m.displayName).foregroundColor(Theme.foreground)
-                         + Text(m.isMe ? " (you)" : m.isRelay ? " (root node)" : "").foregroundColor(m.isMe ? Theme.titleYou : Theme.primary)
-                         + Text(service.isSpaceAdmin(spaceId, authorId: m.authorId) ? " (admin)" : "").foregroundColor(Theme.titleSpace))
+                         + Text(m.isMe ? " you" : m.isRelay ? " root node" : "").foregroundColor(m.isMe ? Theme.titleYou : Theme.primary)
+                         + Text(service.isSpaceAdmin(spaceId, authorId: m.authorId) ? " admin" : "").foregroundColor(Theme.titleSpace))
                             .font(Theme.font(17))
                             .lineLimit(1)
                         Spacer(minLength: 0)
@@ -654,7 +654,7 @@ private struct MemberActionForm: View {
                 busy = false
             }
         } label: {
-            Text(busy ? "Removing..." : title).foregroundStyle(Theme.destructive)
+            Text(busy ? "Removing..." : title)
         }
     }
 }

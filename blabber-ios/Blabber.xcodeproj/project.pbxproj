@@ -44,6 +44,7 @@
 		90AB07823BA7ABD3A766C238 /* user-plus.png in Resources */ = {isa = PBXBuildFile; fileRef = 176931D00FA1221E514DE622 /* user-plus.png */; };
 		38333615B20CB1FFFCFDA732 /* lock.png in Resources */ = {isa = PBXBuildFile; fileRef = 0E36B2C8CDDF6E51CE4BF7DA /* lock.png */; };
 		AA68551A7D2153C79FD080A6 /* lock-open.png in Resources */ = {isa = PBXBuildFile; fileRef = 32CFE409CC336556E71464B2 /* lock-open.png */; };
+		07FBED5E5F53A14C68BF35AA /* circle-help.png in Resources */ = {isa = PBXBuildFile; fileRef = 8D41D78F21D6933FF14E5461 /* circle-help.png */; };
 		F38BB816DFCF1AABB3F2D7B7 /* user-minus.png in Resources */ = {isa = PBXBuildFile; fileRef = 9EF2B73C85FF470695E2C0EC /* user-minus.png */; };
 		92F9BDFCA721403866BB2765 /* triangle-alert.png in Resources */ = {isa = PBXBuildFile; fileRef = C73AB508CC7A6432D2AD4884 /* triangle-alert.png */; };
 		3BA4CDE9BDAC8D51546B50E0 /* hourglass.png in Resources */ = {isa = PBXBuildFile; fileRef = 02AE29E8488A18778CCA1C6A /* hourglass.png */; };
@@ -140,6 +141,7 @@
 		176931D00FA1221E514DE622 /* user-plus.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "user-plus.png"; sourceTree = "<group>"; };
 		0E36B2C8CDDF6E51CE4BF7DA /* lock.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "lock.png"; sourceTree = "<group>"; };
 		32CFE409CC336556E71464B2 /* lock-open.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "lock-open.png"; sourceTree = "<group>"; };
+		8D41D78F21D6933FF14E5461 /* circle-help.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "circle-help.png"; sourceTree = "<group>"; };
 		9EF2B73C85FF470695E2C0EC /* user-minus.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "user-minus.png"; sourceTree = "<group>"; };
 		C73AB508CC7A6432D2AD4884 /* triangle-alert.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "triangle-alert.png"; sourceTree = "<group>"; };
 		02AE29E8488A18778CCA1C6A /* hourglass.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "hourglass.png"; sourceTree = "<group>"; };
@@ -260,6 +262,7 @@
 				176931D00FA1221E514DE622 /* user-plus.png */,
 				0E36B2C8CDDF6E51CE4BF7DA /* lock.png */,
 				32CFE409CC336556E71464B2 /* lock-open.png */,
+				8D41D78F21D6933FF14E5461 /* circle-help.png */,
 				9EF2B73C85FF470695E2C0EC /* user-minus.png */,
 				C73AB508CC7A6432D2AD4884 /* triangle-alert.png */,
 				02AE29E8488A18778CCA1C6A /* hourglass.png */,
@@ -502,6 +505,7 @@
 				90AB07823BA7ABD3A766C238 /* user-plus.png in Resources */,
 				38333615B20CB1FFFCFDA732 /* lock.png in Resources */,
 				AA68551A7D2153C79FD080A6 /* lock-open.png in Resources */,
+				07FBED5E5F53A14C68BF35AA /* circle-help.png in Resources */,
 				F38BB816DFCF1AABB3F2D7B7 /* user-minus.png in Resources */,
 				92F9BDFCA721403866BB2765 /* triangle-alert.png in Resources */,
 				3BA4CDE9BDAC8D51546B50E0 /* hourglass.png in Resources */,

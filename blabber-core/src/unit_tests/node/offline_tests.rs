@@ -321,3 +321,57 @@ async fn removing_a_broken_space_drops_its_unread_state() -> Result<()> {
     assert!(!node.snapshot().await.unread.contains(&room), "the dropped unread state stays dropped after a restart");
     node.shutdown().await
 }
+
+async fn store_broken(node: &Node, broken: impl FnOnce(Uuid, &[u8; 32]) -> Result<Vec<u8>>) -> Result<Uuid> {
+    let id = Uuid::new_v4();
+    let encrypted = broken(id, &node.local_storage_key())?;
+    node.storage()?.save_invite(id, encrypted).await?;
+    Ok(id)
+}
+
+async fn loads_past_a_broken_space(broken: impl FnOnce(Uuid, &[u8; 32]) -> Result<Vec<u8>>) -> Result<()> {
+    let (other, _other_dir) = fresh("other").await?;
+    let relayed = other.create_space("relayed").await?;
+    let (node, dir) = fresh("loader").await?;
+    let legacy = node.create_space("plain").await?;
+    node.persist_space(&legacy).await?;
+    let relay = node.join_space_relay(relayed.create_relay_invite().await?).await?;
+    node.persist_space(&relay).await?;
+    let broken = store_broken(&node, broken).await?;
+
+    let node = restart(node, dir.path()).await?;
+    let mut events = node.subscribe_events();
+    let mut loaded: Vec<Uuid> = node.load_spaces().await?.iter().map(Space::id).collect();
+    loaded.sort();
+    let mut expected = vec![legacy.id(), relay.id()];
+    expected.sort();
+    assert_eq!(loaded, expected, "the broken space is skipped and every other one loads");
+    let mut listed: Vec<Uuid> = node.spaces().iter().map(Space::id).collect();
+    listed.sort();
+    assert_eq!(listed, expected);
+    while let Ok(event) = events.try_recv() {
+        assert!(!matches!(event, AppEvent::SpaceAdded { space_id, .. } if space_id == broken), "a space that failed to build is never announced");
+    }
+    assert!(tokio::fs::try_exists(node.storage()?.invite_path(broken)).await?, "a skipped space keeps its storage, so the next start tries again");
+    assert!(broken_ids(&node).is_empty(), "only v2 spaces are listed as broken");
+    node.shutdown().await?;
+    other.shutdown().await
+}
+
+#[tokio::test]
+async fn a_stored_relay_space_that_cannot_be_built_is_skipped_and_the_others_load() -> Result<()> {
+    loads_past_a_broken_space(|id, key| {
+        let invite = RelayInvite { space_id: id, space_name: "broken".into(), info_ticket: "garbage".into(), member_ticket: "garbage".into(), push_key: None };
+        invite.serialize_invite_encrypted(key)
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_stored_member_space_that_cannot_be_built_is_skipped_and_the_others_load() -> Result<()> {
+    loads_past_a_broken_space(|id, key| {
+        let invite = Invite { space_id: id, space_name: "broken".into(), info_ticket: "garbage".into(), member_ticket: "garbage".into(), space_key: [7; 32] };
+        invite.serialize_invite_encrypted(key)
+    })
+    .await
+}
