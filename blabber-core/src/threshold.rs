@@ -903,4 +903,5 @@ impl Blind {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/threshold.rs"]
 mod tests;

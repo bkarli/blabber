@@ -54,4 +54,5 @@ impl std::fmt::Debug for LockedSecret {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/secret.rs"]
 mod tests;

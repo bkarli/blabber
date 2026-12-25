@@ -1192,4 +1192,5 @@ async fn load_grants(path: &Path, key: &[u8; 32], space_id: Uuid) -> Result<Gran
 }
 
 #[cfg(test)]
+#[path = "unit_tests/group_space.rs"]
 mod tests;

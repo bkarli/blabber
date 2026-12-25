@@ -197,4 +197,5 @@ impl Default for SoundHandler {
 }
 
 #[cfg(test)]
+#[path = "../unit_tests/sound/handler.rs"]
 mod tests;

@@ -45,4 +45,5 @@ impl SpaceRegistry {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/registry.rs"]
 mod tests;

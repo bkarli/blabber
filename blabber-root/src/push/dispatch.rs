@@ -87,3 +87,7 @@ impl<S: PushSender> Dispatcher<S> {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "../unit_tests/push/dispatch.rs"]
+mod tests;

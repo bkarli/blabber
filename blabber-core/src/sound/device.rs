@@ -43,4 +43,5 @@ pub fn find_input_device(host: &cpal::Host, name: &Option<String>) -> Result<cpa
 }
 
 #[cfg(test)]
+#[path = "../unit_tests/sound/device.rs"]
 mod tests;

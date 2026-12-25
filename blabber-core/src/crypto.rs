@@ -46,4 +46,5 @@ pub fn decrypt(key: &[u8; 32], data: &[u8], aad: &[u8]) -> Result<Zeroizing<Vec<
 }
 
 #[cfg(test)]
+#[path = "unit_tests/crypto.rs"]
 mod tests;

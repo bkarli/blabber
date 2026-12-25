@@ -4,8 +4,10 @@ mod orderer;
 mod transport;
 mod types;
 #[cfg(test)]
+#[path = "../unit_tests/fs_group.rs"]
 mod tests;
 #[cfg(test)]
+#[path = "../unit_tests/fs_group/transport_tests.rs"]
 mod transport_tests;
 
 use std::cell::RefCell;

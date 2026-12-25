@@ -94,4 +94,5 @@ pub async fn classify_connection(endpoint: &Endpoint, id: EndpointId) -> Connect
 }
 
 #[cfg(test)]
+#[path = "unit_tests/presence.rs"]
 mod tests;

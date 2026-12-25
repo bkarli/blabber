@@ -88,3 +88,7 @@ impl ProtocolHandler for PushProtocol {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../unit_tests/push/protocol.rs"]
+mod tests;

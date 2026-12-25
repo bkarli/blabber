@@ -77,4 +77,5 @@ impl TokenStore {
 }
 
 #[cfg(test)]
+#[path = "../unit_tests/push/store.rs"]
 mod tests;

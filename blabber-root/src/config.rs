@@ -155,4 +155,5 @@ impl Config {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/config.rs"]
 mod tests;

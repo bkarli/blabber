@@ -798,4 +798,5 @@ pub(crate) fn spawn_mesh_reconciler(endpoint: Endpoint, blobs: FsStore, space: S
 }
 
 #[cfg(test)]
+#[path = "unit_tests/channel.rs"]
 mod tests;

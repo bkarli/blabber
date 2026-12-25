@@ -64,3 +64,7 @@ impl PushSender for ApnsSender {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../unit_tests/push/apns.rs"]
+mod tests;

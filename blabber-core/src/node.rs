@@ -1131,7 +1131,9 @@ async fn refresh_connections(
 }
 
 #[cfg(test)]
+#[path = "unit_tests/node.rs"]
 mod tests;
 
 #[cfg(test)]
+#[path = "unit_tests/node/offline_tests.rs"]
 mod offline_tests;

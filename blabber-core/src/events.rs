@@ -105,4 +105,5 @@ pub struct ArchiveView {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/events.rs"]
 mod tests;

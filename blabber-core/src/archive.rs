@@ -945,4 +945,5 @@ async fn load(path: &Path, key: &[u8; 32], space: Uuid) -> Result<ArchiveFile> {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/archive.rs"]
 mod tests;

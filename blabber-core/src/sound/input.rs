@@ -278,4 +278,5 @@ fn open_input_stream(
 }
 
 #[cfg(test)]
+#[path = "../unit_tests/sound/input.rs"]
 mod tests;

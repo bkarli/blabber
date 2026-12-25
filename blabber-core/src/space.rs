@@ -1792,4 +1792,5 @@ fn decode_member(entry: &Entry, prefix: &str, bytes: &[u8]) -> Option<Member> {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/space.rs"]
 mod tests;

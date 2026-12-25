@@ -202,4 +202,5 @@ fn sync_parent_dir(_path: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/storage.rs"]
 mod tests;

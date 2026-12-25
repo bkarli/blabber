@@ -343,4 +343,5 @@ fn open_output_stream(
 }
 
 #[cfg(test)]
+#[path = "../unit_tests/sound/output.rs"]
 mod tests;

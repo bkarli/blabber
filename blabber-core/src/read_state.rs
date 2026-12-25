@@ -230,4 +230,5 @@ fn apply_to(entry: &mut RoomRead, active: bool, count: u64) -> (bool, Option<boo
 }
 
 #[cfg(test)]
+#[path = "unit_tests/read_state.rs"]
 mod tests;

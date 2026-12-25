@@ -319,4 +319,5 @@ pub(crate) fn lock(log: &mut ArchiveLog, cache: &mut Vec<MessageView>) -> bool {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/archive_store.rs"]
 mod tests;

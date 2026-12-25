@@ -152,4 +152,5 @@ pub(crate) fn append_record(path: &Path, record: &[u8]) -> Result<()> {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/message_store.rs"]
 mod tests;

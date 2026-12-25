@@ -74,4 +74,5 @@ impl Denoiser {
 }
 
 #[cfg(test)]
+#[path = "../unit_tests/sound/denoise.rs"]
 mod tests;

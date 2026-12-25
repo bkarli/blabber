@@ -267,4 +267,5 @@ impl StoredSpace {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/invite.rs"]
 mod tests;

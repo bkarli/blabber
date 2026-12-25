@@ -165,4 +165,5 @@ async fn read_membership(entry: &Entry, blobs: &FsStore, key: &[u8; 32], room_id
 }
 
 #[cfg(test)]
+#[path = "unit_tests/call_rooms.rs"]
 mod tests;

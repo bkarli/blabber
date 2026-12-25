@@ -112,4 +112,5 @@ impl Identity {
 
 
 #[cfg(test)]
+#[path = "unit_tests/identity.rs"]
 mod tests;

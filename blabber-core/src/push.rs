@@ -104,4 +104,5 @@ pub fn member_request(
 }
 
 #[cfg(test)]
+#[path = "unit_tests/push.rs"]
 mod tests;

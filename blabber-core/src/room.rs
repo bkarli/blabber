@@ -595,4 +595,5 @@ impl Room {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/room.rs"]
 mod tests;

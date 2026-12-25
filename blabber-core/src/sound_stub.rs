@@ -104,5 +104,5 @@ impl Default for SoundHandler {
 }
 
 #[cfg(test)]
-#[path = "sound_stub/tests.rs"]
+#[path = "unit_tests/sound_stub.rs"]
 mod tests;

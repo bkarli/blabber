@@ -28,4 +28,5 @@ impl SlotPolicy {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/access.rs"]
 mod tests;

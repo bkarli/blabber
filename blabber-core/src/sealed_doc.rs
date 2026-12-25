@@ -397,4 +397,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "unit_tests/sealed_doc.rs"]
 mod tests;

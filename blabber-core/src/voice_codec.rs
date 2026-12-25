@@ -98,4 +98,5 @@ impl VoiceDecoder {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/voice_codec.rs"]
 mod tests;

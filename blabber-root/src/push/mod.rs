@@ -104,3 +104,7 @@ impl Push {
         dispatcher.spawn(manager.node().subscribe_events());
     }
 }
+
+#[cfg(test)]
+#[path = "../unit_tests/push.rs"]
+mod tests;

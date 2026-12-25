@@ -145,4 +145,5 @@ impl LinearResampler {
 }
 
 #[cfg(test)]
+#[path = "../unit_tests/sound/dsp.rs"]
 mod tests;

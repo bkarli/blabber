@@ -161,4 +161,5 @@ fn settings(disabled: &HashSet<SoundEffect>) -> Vec<SoundEffectSetting> {
 }
 
 #[cfg(test)]
+#[path = "unit_tests/sound_effects.rs"]
 mod tests;
